@@ -31,7 +31,7 @@ export function AppHeader({
             <Pressable
               accessibilityLabel="Quay lại"
               accessibilityRole="button"
-              onPress={() => router.back()}
+              onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')}
               style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}>
               <Text style={styles.backIcon}>‹</Text>
             </Pressable>
@@ -45,9 +45,9 @@ export function AppHeader({
             />
           </View>
 
-          <View>
-            <Text style={styles.title}>{title}</Text>
-            {subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
+          <View style={{ flexShrink: 1, paddingRight: 72 }}>
+            <Text numberOfLines={1} style={styles.title}>{title}</Text>
+            {subtitle && <Text numberOfLines={1} style={styles.subtitle}>{subtitle}</Text>}
           </View>
         </View>
       </View>

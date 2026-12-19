@@ -40,7 +40,7 @@ export function FoundPostCard({ post, onPress }: FoundPostCardProps) {
         </Text>
 
         <Text style={styles.category}>
-          {post.category} · {post.color}
+          {[post.category, post.color].filter(Boolean).join(' · ')}
         </Text>
 
         <View style={styles.badges}>

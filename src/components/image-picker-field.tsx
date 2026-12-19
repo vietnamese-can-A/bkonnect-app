@@ -1,11 +1,12 @@
 import * as ImagePicker from 'expo-image-picker';
-import { Alert, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { colors, radii } from '@/constants/theme';
 
 type ImagePickerFieldProps = {
   imageUri?: string;
-  onChange: (uri: string) => void;
+  onChange: (uri: string, asset: ImagePicker.ImagePickerAsset) => void;
   title?: string;
   description?: string;
 };
@@ -13,26 +14,33 @@ type ImagePickerFieldProps = {
 export function ImagePickerField({
   imageUri,
   onChange,
-  title = 'Chụp ảnh hoặc tải ảnh lên',
-  description = 'Hỗ trợ JPG, PNG. Ảnh chỉ được lưu cục bộ trong phiên demo.',
+  title = 'Chọn ảnh từ thư viện',
+  description = 'JPG hoặc PNG, tối đa 10 MiB.',
 }: ImagePickerFieldProps) {
+  const [error, setError] = useState('');
   const pickImage = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-
-    if (!permission.granted) {
-      Alert.alert('Cần quyền truy cập', 'Vui lòng cho phép BKonnect truy cập thư viện ảnh.');
-      return;
-    }
-
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [4, 3],
-      quality: 0.8,
-    });
-
-    if (!result.canceled && result.assets[0]) {
-      onChange(result.assets[0].uri);
+    setError('');
+    try {
+      // Launch directly from the tap so the browser can open its file chooser.
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+        quality: 0.85,
+      });
+      if (result.canceled) return;
+      const asset = result.assets[0];
+      const mime = asset.file?.type || asset.mimeType;
+      if (mime && !['image/jpeg', 'image/jpg', 'image/png'].includes(mime)) {
+        setError('Vui lòng chọn ảnh JPG hoặc PNG.');
+      } else if ((asset.file?.size ?? asset.fileSize ?? 0) > 10 * 1024 * 1024) {
+        setError('Ảnh vượt quá 10 MiB. Hãy chọn ảnh nhỏ hơn.');
+      } else {
+        onChange(asset.uri, asset);
+      }
+    } catch {
+      setError(Platform.OS === 'web'
+        ? 'Không thể mở ảnh. Hãy chọn lại tệp.'
+        : 'Không mở được ảnh. Hãy kiểm tra quyền truy cập ảnh của BKonnect và thử lại.');
     }
   };
 
@@ -50,11 +58,13 @@ export function ImagePickerField({
       )}
       <Text style={styles.title}>{imageUri ? 'Đổi ảnh đã chọn' : title}</Text>
       <Text style={styles.description}>{description}</Text>
+      {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
+  error: { color: colors.danger, textAlign: 'center', fontSize: 13 },
   dropArea: {
     alignItems: 'center',
     backgroundColor: colors.backgroundCool,

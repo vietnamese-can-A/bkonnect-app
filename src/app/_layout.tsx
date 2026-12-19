@@ -1,52 +1,43 @@
 import { Stack } from 'expo-router';
-import * as SecureStore from 'expo-secure-store';
-import { useEffect } from 'react';
-import { StatusBar } from 'react-native';
-import { useRouter } from 'expo-router';
+import { ActivityIndicator, StatusBar, Text, View } from 'react-native';
 
-import { AppStateProvider, useAppState } from '@/features/app-state/app-state-context';
+import { PrimaryButton } from '@/components/primary-button';
+import { colors } from '@/constants/theme';
+import { ActivityProvider, AuthProvider, useAuth } from '@/features/app-state/app-state-context';
 
-
-
-function RootNavigator() {
-  const { isAuthenticated } = useAppState();
-  const router = useRouter();
-  useEffect(() => {
-      async function checkAutoLogin() {
-        // Đọc refresh token từ bộ nhớ an toàn
-        const refreshToken = await SecureStore.getItemAsync('refreshToken');
-        
-        if (refreshToken) {
-          // Đã ghi nhớ -> Vào thẳng Trang chủ
-          router.replace('/(tabs)');
-        } else {
-          // Không ghi nhớ -> Ở lại trang Đăng nhập
-          router.replace('/login');
-        }
-      }
-
-      checkAutoLogin();
-    }, []);
-
-  return (
+function Navigation() {
+  const { user, initializing, restoreError, retry, logout } = useAuth();
+  if (initializing || restoreError) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.backgroundCool, justifyContent: 'center', padding: 32, gap: 18 }}>
+        {initializing ? <ActivityIndicator size="large" color={colors.indigo} /> : <>
+          <Text accessibilityRole="alert">{restoreError}</Text>
+          <PrimaryButton label="Thử kết nối lại" onPress={retry} />
+          <PrimaryButton label="Xóa phiên trên máy và đăng nhập lại" tone="secondary" onPress={() => void logout()} />
+        </>}
+      </View>
+    );
+  }
+  const routes = (
     <Stack screenOptions={{ headerShown: false }}>
-      <Stack.Protected guard={isAuthenticated}>
+      <Stack.Protected guard={!!user}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="found/[id]" />
         <Stack.Screen name="matches/index" />
       </Stack.Protected>
-      <Stack.Protected guard={!isAuthenticated}>
+      <Stack.Protected guard={!user}>
         <Stack.Screen name="login" />
       </Stack.Protected>
     </Stack>
   );
+  return user ? <ActivityProvider key={user.id} user={user}>{routes}</ActivityProvider> : routes;
 }
 
 export default function RootLayout() {
   return (
-    <AppStateProvider>
-      <StatusBar barStyle="light-content" backgroundColor="#030391" />
-      <RootNavigator />
-    </AppStateProvider>
+    <AuthProvider>
+      <StatusBar barStyle="light-content" backgroundColor={colors.indigo} />
+      <Navigation />
+    </AuthProvider>
   );
 }

@@ -1,5 +1,5 @@
-export type LostReportStatus = 'SEARCHING' | 'RECOVERED';
-export type FoundPostStatus = 'OPEN' | 'RETURNED';
+export type LostReportStatus = 'SEARCHING' | 'RECOVERED' | 'CLOSED';
+export type FoundPostStatus = 'OPEN' | 'RETURNED' | 'CLOSED';
 export type MatchStatus = 'POSSIBLE' | 'DISMISSED' | 'COMPLETED';
 
 export type DemoImageKey =
@@ -16,6 +16,7 @@ export type User = {
   studentId: string;
   faculty: string;
   initials: string;
+  verified?: boolean;
 };
 
 export type LostReport = {
@@ -27,6 +28,10 @@ export type LostReport = {
   privateDescription: string;
   possibleLocations: string[];
   lostAt: string;
+  building?: string;
+  campus?: string;
+  lostUntil?: string;
+  imageUri?: string;
   status: LostReportStatus;
   createdAt: string;
 };
@@ -34,6 +39,13 @@ export type LostReport = {
 export type FoundPost = {
   id: string;
   finderId: string;
+  finder?: { userId: string; fullName: string; maskedStudentId: string };
+  campusCode?: string;
+  buildingId?: string;
+  categoryCode?: string;
+  holdingStatus?: string;
+  room?: string;
+  imageUrl?: string;
   title: string;
   category: string;
   color: string;
@@ -58,6 +70,29 @@ export type Match = {
   status: MatchStatus;
   isRead: boolean;
   createdAt: string;
+};
+
+export type Claim = {
+  id: string;
+  itemTitle?: string;
+  foundPostId: string;
+  lostPostId: string | null;
+  claimantId: string;
+  finderId: string;
+  note: string;
+  status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'COMPLETED' | 'FAILED';
+  handedOver: boolean;
+  received: boolean;
+  createdAt: string;
+  contacts?: { finder: string; claimant: string };
+};
+
+export type Activities = {
+  claims: Claim[];
+  foundPosts: FoundPost[];
+  matchedFoundPosts: FoundPost[];
+  lostReports: LostReport[];
+  matches: Match[];
 };
 
 export type NewLostReportInput = Omit<

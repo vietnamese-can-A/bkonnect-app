@@ -5,12 +5,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppHeader } from '@/components/app-header';
 import { MatchStatusBadge } from '@/components/status-badge';
 import { colors, radii, shadows } from '@/constants/theme';
-import { useAppState } from '@/features/app-state/app-state-context';
+import { useAppState, useActivityRefresh } from '@/features/app-state/app-state-context';
 import { formatRelativeTime } from '@/utils/date';
 
 export default function MatchesScreen() {
   const { lostReportId } = useLocalSearchParams<{ lostReportId?: string }>();
-  const { currentUser, foundPosts, lostReports, markMatchRead, matches } = useAppState();
+  useActivityRefresh();
+  const { currentUser, matchedFoundPosts: foundPosts, activityError, lostReports, markMatchRead, matches } = useAppState();
   const myReports = lostReports.filter((report) => report.ownerId === currentUser.id);
   const visibleReportIds = new Set(
     myReports
@@ -49,8 +50,8 @@ export default function MatchesScreen() {
 
         <View style={styles.sectionHeader}>
           <View>
-            <Text style={styles.heading}>Thông báo matching</Text>
-            <Text style={styles.subheading}>{visibleMatches.length} kết quả trong bản demo</Text>
+            <Text style={styles.heading}>Gợi ý cho bạn</Text>
+            <Text style={styles.subheading}>{visibleMatches.length} kết quả</Text>
           </View>
           {unreadCount > 0 && (
             <View style={styles.unreadPill}>
@@ -59,6 +60,7 @@ export default function MatchesScreen() {
           )}
         </View>
 
+        {!!activityError && <Text style={{ color: colors.danger }}>{activityError}</Text>}
         {visibleMatches.map((match) => {
           const report = lostReports.find((item) => item.id === match.lostReportId);
           const post = foundPosts.find((item) => item.id === match.foundPostId);
@@ -145,7 +147,7 @@ export default function MatchesScreen() {
 
 const styles = StyleSheet.create({
   safeArea: { backgroundColor: colors.background, flex: 1 },
-  content: { gap: 14, padding: 16, paddingBottom: 40 },
+  content: { width: '100%', maxWidth: 660, alignSelf: 'center', gap: 14, padding: 16, paddingBottom: 40 },
   flex: { flex: 1 },
   privacyBanner: {
     alignItems: 'flex-start',

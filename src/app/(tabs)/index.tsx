@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -11,147 +11,88 @@ import {
   View,
 } from 'react-native';
 
+import { FormTextInput } from '@/components/form-field';
 import { AppHeader } from '@/components/app-header';
 import { FoundPostCard } from '@/components/found-post-card';
 import { colors, radii, shadows } from '@/constants/theme';
-import { useAppState } from '@/features/app-state/app-state-context';
+import { useAppState, useActivityRefresh } from '@/features/app-state/app-state-context';
 import { apiFetch } from '@/services/apiService';
 import type { FoundPost } from '@/types/domain';
 
-const campusOptions = ['Cơ sở 1 (Lý Thường Kiệt)', 'Cơ sở 2 (Dĩ An)'];
-
-const buildingsByCampus: Record<string, string[]> = {
-  'Cơ sở 1 (Lý Thường Kiệt)': [
-    'Tòa A1',
-    'Tòa A4',
-    'Hội trường A5',
-    'Tòa B1',
-    'Tòa B4',
-    'Tòa C5',
-    'Căn tin C6',
-    'Thư viện',
-  ],
-  'Cơ sở 2 (Dĩ An)': [
-    'Tòa H1',
-    'Tòa H2',
-    'Tòa H3',
-    'Tòa H6',
-    'Thư viện',
-    'Căn tin',
-    'Ký túc xá',
-  ],
+type Catalog = {
+  categories: { name: string }[];
+  campuses: { name: string; buildings: { name: string }[] }[];
 };
-
-const categoryFilters = [
-  'Tất cả',
-  'Thẻ sinh viên',
-  'Thiết bị điện tử',
-  'Chìa khóa & Thẻ',
-  'Ví & Ba lô',
-  'Sách vở & Dụng cụ',
-  'Khác',
-];
-
-function matchesCampus(postCampus: string, selectedCampus: string) {
-  if (selectedCampus.includes('Cơ sở 1')) {
-    return !postCampus || postCampus.includes('Cơ sở 1') || postCampus.includes('Lý Thường Kiệt');
-  }
-  return postCampus?.includes('Cơ sở 2') || postCampus?.includes('Dĩ An');
-}
-
+type Page = { items: FoundPost[]; pagination: { totalItems: number; hasNextPage: boolean } };
+const all = 'Tất cả';
 export default function HomeScreen() {
-  const { currentUser, matches, lostReports } = useAppState();
+  useActivityRefresh();
+  const { currentUser, matches, refreshActivities } = useAppState();
   const { width } = useWindowDimensions();
-
-  const [campus, setCampus] = useState(campusOptions[0]);
-  const [building, setBuilding] = useState('Tất cả');
-  const [category, setCategory] = useState('Tất cả');
+  const [catalog, setCatalog] = useState<Catalog>({ categories: [], campuses: [] });
+  const [campus, setCampus] = useState(all);
+  const [building, setBuilding] = useState(all);
+  const [category, setCategory] = useState(all);
   const [sortBy, setSortBy] = useState('Mới nhất');
-
+  const [text, setText] = useState('');
+  const [search, setSearch] = useState('');
   const [posts, setPosts] = useState<FoundPost[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
-
-  const viewportWidth = width > 0 ? width : 390;
-  const contentWidth = Math.min(viewportWidth - 32, 608);
-  const contentOffset = (viewportWidth - contentWidth) / 2;
-
-  // Lấy danh sách tòa nhà dựa theo cơ sở đang chọn
-  const availableBuildings = useMemo(() => {
-    return ['Tất cả', ...(buildingsByCampus[campus] || [])];
-  }, [campus]);
-
-  // Đổi cơ sở -> Reset lọc tòa nhà về "Tất cả"
-  const handleCampusChange = (selectedCampus: string) => {
-    setCampus(selectedCampus);
-    setBuilding('Tất cả');
-  };
-
-  // Gọi API lấy danh sách bài đăng
-  const fetchFeedPosts = useCallback(async (isRefresh = false) => {
-    if (isRefresh) {
-      setIsRefreshing(true);
-    } else {
-      setIsLoading(true);
-    }
-    setErrorMsg('');
-
-    try {
-      const params = new URLSearchParams();
-      if (campus) params.append('campus', campus);
-      if (building !== 'Tất cả') params.append('building', building);
-      if (category !== 'Tất cả') params.append('category', category);
-
-      const response = await apiFetch<{ items: FoundPost[] }>(`/items/feed?${params.toString()}`);
-
-      if (response.success && response.data?.items) {
-        setPosts(response.data.items);
-      } else {
-        setPosts([]);
-        setErrorMsg(response.message || 'Không có dữ liệu.');
-      }
-    } catch (err) {
-      console.error('Fetch feed error:', err);
-      setPosts([]);
-      setErrorMsg('Không thể kết nối đến máy chủ.');
-    } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
-    }
-  }, [campus, building, category]);
+  const [total, setTotal] = useState(0);
+  const [nextPage, setPage] = useState(0);
+  const requests = useRef(0);
+  const contentWidth = Math.min(width - 32, 608);
+  const contentOffset = (width - contentWidth) / 2;
+  const campusOptions = [all, ...catalog.campuses.map(c => c.name)];
+  const categoryFilters = [all, ...catalog.categories.map(c => c.name)];
+  const site = catalog.campuses.find(c => c.name === campus);
+  const availableBuildings = [all, ...(site?.buildings.map(b => b.name) ?? [])];
 
   useEffect(() => {
-    fetchFeedPosts();
-  }, [fetchFeedPosts]);
+    const id = setTimeout(() => setSearch(text.trim()), 350);
+    return () => clearTimeout(id);
+  }, [text]);
 
-  // Thông báo chưa đọc
-  const myLostReportIds = new Set(
-    lostReports.filter((report) => report.ownerId === currentUser.id).map((report) => report.id),
-  );
-  const unreadCount = matches.filter(
-    (match) =>
-      match.status === 'POSSIBLE' && !match.isRead && myLostReportIds.has(match.lostReportId),
-  ).length;
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    void apiFetch<Catalog>('/master-data').then(response => {
+      if (active && response.data) setCatalog(response.data);
+    });
+    return () => { active = false; };
+  }, []));
 
-  const filteredPosts = useMemo(() => {
-    return posts
-      .filter((post) => post.status === 'OPEN')
-      .filter((post) => matchesCampus(post.campus, campus))
-      .filter((post) => building === 'Tất cả' || post.building === building)
-      .filter(
-        (post) =>
-          category === 'Tất cả' ||
-          post.category === category ||
-          post.title.toLowerCase().includes(category.toLowerCase()),
-      )
-      .sort((a, b) => {
-        const timeA = new Date(a.createdAt).getTime();
-        const timeB = new Date(b.createdAt).getTime();
-        return sortBy === 'Mới nhất' ? timeB - timeA : timeA - timeB;
-      });
-  }, [campus, building, category, posts, sortBy]);
+  const fetchFeedPosts = useCallback(async (page = 1) => {
+    const id = ++requests.current;
+    setIsLoading(true);
+    setErrorMsg('');
+    const params = new URLSearchParams();
+    if (campus !== all) params.set('campus', campus);
+    if (building !== all) params.set('building', building);
+    if (category !== all) params.set('category', category);
+    if (search) params.set('q', search);
+    params.set('page', String(page));
+    params.set('sort', sortBy === 'Mới nhất' ? 'newest' : 'oldest');
+    const result = await apiFetch<Page>('/items/feed?' + params.toString());
+    if (id !== requests.current) return;
+    if (result.data) {
+      const { items, pagination } = result.data;
+      setPosts(previous => page === 1 ? items : [...previous, ...items.filter(item => !previous.some(p => p.id === item.id))]);
+      setTotal(pagination.totalItems);
+      setPage(pagination.hasNextPage ? page + 1 : 0);
+    } else {
+      if (page === 1) { setPosts([]); setTotal(0); setPage(0); }
+      setErrorMsg(result.message || 'Không lấy được danh sách.');
+    }
+    setIsLoading(false);
+  }, [campus, building, category, search, sortBy]);
 
+  useFocusEffect(useCallback(() => {
+    void fetchFeedPosts();
+    return () => { requests.current++; };
+  }, [fetchFeedPosts]));
+
+  const unreadCount = matches.filter(match => match.status === 'POSSIBLE' && !match.isRead).length;
   const openPost = (id: string) => router.push({ pathname: '/found/[id]', params: { id } });
 
   const headerRight = (
@@ -183,8 +124,8 @@ export default function HomeScreen() {
         refreshControl={
           <RefreshControl
             colors={[colors.indigo]}
-            onRefresh={() => fetchFeedPosts(true)}
-            refreshing={isRefreshing}
+            onRefresh={() => { void fetchFeedPosts(); void refreshActivities(); }}
+            refreshing={isLoading && posts.length > 0}
             tintColor={colors.indigo}
           />
         }>
@@ -194,34 +135,32 @@ export default function HomeScreen() {
             <Text style={styles.lostCardTitle}>Bạn làm rơi đồ?</Text>
             <Pressable
               accessibilityRole="button"
-              onPress={() => router.push({ pathname: '/(tabs)/create', params: { type: 'LOST' } })}
+              onPress={() => router.push({ pathname: '/(tabs)/create', params: { type: 'LOST', editId: '' } })}
               style={({ pressed }) => [styles.reportLostButton, pressed && styles.pressed]}>
               <Text style={styles.reportLostButtonIcon}>＋</Text>
               <Text style={styles.reportLostButtonText}>Báo mất đồ</Text>
             </Pressable>
           </View>
 
-          {/* Campus Segmented Tabs */}
+          <FormTextInput accessibilityLabel="Tìm đồ" placeholder="Tìm tên đồ, màu sắc, địa điểm…" value={text}
+            returnKeyType="search" onChangeText={setText} onSubmitEditing={() => setSearch(text.trim())} />
           <View style={styles.campusContainer}>
             {campusOptions.map((item) => {
               const active = campus === item;
               return (
                 <Pressable
                   key={item}
-                  onPress={() => handleCampusChange(item)}
+                  onPress={() => { setCampus(item); setBuilding(all); }}
                   style={[styles.campusTab, active && styles.campusTabActive]}>
-                  {item.includes('Cơ sở 1') && (
-                    <Text style={[styles.campusPin, active && styles.campusPinActive]}></Text>
-                  )}
                   <Text style={[styles.campusTabText, active && styles.campusTabTextActive]}>
-                    {item}
+                    {item.split(' (')[0]}
                   </Text>
                 </Pressable>
               );
             })}
           </View>
 
-          {/* Dynamic Building Filter Chips */}
+          {site && (
           <ScrollView contentContainerStyle={styles.chipsRow} horizontal showsHorizontalScrollIndicator={false}>
             {availableBuildings.map((item) => {
               const active = building === item;
@@ -236,7 +175,7 @@ export default function HomeScreen() {
             })}
           </ScrollView>
 
-          {/* Category Filter Chips */}
+          )}
           <ScrollView contentContainerStyle={styles.chipsRow} horizontal showsHorizontalScrollIndicator={false}>
             {categoryFilters.map((item) => {
               const active = category === item;
@@ -261,7 +200,7 @@ export default function HomeScreen() {
                 <View style={styles.blueDot} />
               </View>
               <Text style={styles.feedSubtitle}>
-                {filteredPosts.length} đồ vật đã xác minh hôm nay
+                {total} kết quả
               </Text>
             </View>
             <Pressable
@@ -273,29 +212,36 @@ export default function HomeScreen() {
           </View>
 
           {/* Posts List */}
-          {isLoading && !isRefreshing ? (
+          {isLoading && !posts.length ? (
             <View style={styles.loadingBox}>
               <ActivityIndicator color={colors.indigo} size="large" />
               <Text style={styles.loadingText}>Đang tải vật phẩm...</Text>
             </View>
           ) : (
             <View style={styles.list}>
-              {filteredPosts.map((post) => (
+              {posts.map((post) => (
                 <View key={post.id} style={styles.postWrap}>
                   <FoundPostCard post={post} onPress={() => openPost(post.id)} />
                   <Pressable
                     accessibilityRole="button"
                     onPress={() => openPost(post.id)}
                     style={({ pressed }) => [styles.claimButton, pressed && styles.pressed]}>
-                    <Text style={styles.claimText}>Nhận lại</Text>
+                    <Text style={styles.claimText}>{post.finderId === currentUser.id ? 'Xem bài của tôi' : 'Xem chi tiết và nhận đồ'}</Text>
                   </Pressable>
                 </View>
               ))}
 
-              {filteredPosts.length === 0 && (
+              {!!errorMsg && <Pressable style={styles.empty} onPress={() => void fetchFeedPosts()}>
+                <Text accessibilityRole="alert" style={{ color: colors.danger }}>{errorMsg}</Text>
+                <Text style={styles.sortButtonText}>Thử lại</Text>
+              </Pressable>}
+              {!!nextPage && <Pressable disabled={isLoading} style={styles.sortButton} onPress={() => void fetchFeedPosts(nextPage)}>
+                <Text style={[styles.sortButtonText, { textAlign: 'center' }]}>{isLoading ? 'Đang tải…' : 'Xem thêm'}</Text>
+              </Pressable>}
+              {!errorMsg && posts.length === 0 && (
                 <View style={styles.empty}>
                   <Text style={styles.emptyTitle}>Chưa có vật phẩm phù hợp</Text>
-                  <Text style={styles.emptyText}>{errorMsg || 'Không tìm thấy dữ liệu.'}</Text>
+                  <Text style={styles.emptyText}>Thử đổi bộ lọc hoặc đăng bài nhặt đồ đầu tiên.</Text>
                 </View>
               )}
             </View>
