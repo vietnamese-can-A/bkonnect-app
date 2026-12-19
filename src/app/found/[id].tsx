@@ -1,11 +1,12 @@
-import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Image,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,379 +16,247 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppHeader } from '@/components/app-header';
 import { FormField, FormTextInput } from '@/components/form-field';
-import { ImagePickerField } from '@/components/image-picker-field';
 import { PrimaryButton } from '@/components/primary-button';
-import {
-  FoundBadge,
-  FoundPostStatusBadge,
-  MatchStatusBadge,
-} from '@/components/status-badge';
-import { colors, radii, shadows } from '@/constants/theme';
+import { SelectField } from '@/components/select-field';
+import { FoundPostStatusBadge } from '@/components/status-badge';
+import { colors, radii } from '@/constants/theme';
 import { useAppState } from '@/features/app-state/app-state-context';
-import { getFoundPostImageSource } from '@/features/posts/found-post-images';
+import { ClaimsList } from '@/features/claims/claims-list';
+import { apiFetch } from '@/services/apiService';
+import type { Claim, FoundPost, Match } from '@/types/domain';
 import { formatDateTime, formatRelativeTime } from '@/utils/date';
 
 export default function FoundItemDetailScreen() {
   const { id, matchId } = useLocalSearchParams<{ id: string; matchId?: string }>();
-  const {
-    completeMatch,
-    currentUser,
-    dismissMatch,
-    foundPosts,
-    getUser,
-    lostReports,
-    matches,
-  } = useAppState();
-  const [verificationOpen, setVerificationOpen] = useState(false);
-  const [verificationText, setVerificationText] = useState('');
-  const [proofImageUri, setProofImageUri] = useState<string>();
-  const [confirmVisible, setConfirmVisible] = useState(false);
+  return <Detail key={id} id={id} matchId={matchId} />;
+}
 
-  const post = foundPosts.find((item) => item.id === id);
-  const myReportIds = new Set(
-    lostReports.filter((report) => report.ownerId === currentUser.id).map((report) => report.id),
-  );
-  const matchedRecord = matches.find(
-    (item) =>
-      item.foundPostId === id &&
-      myReportIds.has(item.lostReportId) &&
-      (!matchId || item.id === matchId),
-  );
+function Detail({ id, matchId }: { id: string; matchId?: string }) {
+  const { currentUser, claims, matches, activityLoading, activityError, refreshActivities } = useAppState();
+  const [post, setPost] = useState<FoundPost | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const sequence = useRef(0);
+  const reload = useCallback(async () => {
+    const request = ++sequence.current;
+    setRefreshing(true);
+    const [result] = await Promise.all([
+      apiFetch<FoundPost>('/items/' + encodeURIComponent(id)),
+      refreshActivities(),
+    ]);
+    if (request !== sequence.current) return;
+    if (result.data) {
+      setPost(result.data);
+      setError('');
+    } else {
+      if (result.statusCode === 404) setPost(null);
+      setError(result.message || 'Chưa tải được vật phẩm.');
+    }
+    setRefreshing(false);
+  }, [id, refreshActivities]);
 
-  if (!post) {
-    return (
-      <View style={styles.screen}>
-        <AppHeader title="Chi tiết đồ nhặt được" showBack />
-        <View style={styles.notFound}>
-          <Text style={styles.notFoundTitle}>Không tìm thấy vật phẩm</Text>
-          <PrimaryButton label="Quay về trang chủ" onPress={() => router.replace('/(tabs)')} />
-        </View>
-      </View>
-    );
-  }
+  useFocusEffect(useCallback(() => {
+    void reload();
+    return () => { sequence.current++; };
+  }, [reload]));
 
-  const finder = getUser(post.finderId);
-  const imageSource = getFoundPostImageSource(post);
-  const lostReport = matchedRecord
-    ? lostReports.find((report) => report.id === matchedRecord.lostReportId)
-    : undefined;
-
-  const handleComplete = () => {
-    if (!matchedRecord || matchedRecord.status !== 'POSSIBLE') return;
-    completeMatch(matchedRecord.id);
-    setConfirmVisible(false);
-    setVerificationOpen(false);
-  };
+  const related = claims.filter(claim => claim.foundPostId === id);
+  const active = related.some(c => c.status === 'PENDING' || c.status === 'ACCEPTED' || c.status === 'COMPLETED');
+  const match = matches.find(m => m.foundPostId === id && (matchId ? m.id === matchId : m.status === 'POSSIBLE'));
+  const issue = error || activityError;
 
   return (
-    <View style={styles.screen}>
-      <AppHeader title="Chi tiết đồ nhặt được" subtitle="BKonnect HCMUT" showBack />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={styles.imageWrap}>
-          {imageSource ? (
-            <Image source={imageSource} resizeMode="cover" style={styles.heroImage} />
-          ) : (
-            <View style={[styles.heroImage, styles.heroPlaceholder]}>
-              <Text style={styles.heroPlaceholderText}>ĐỒ NHẶT ĐƯỢC</Text>
+    <SafeAreaView edges={['bottom']} style={styles.screen}>
+      <AppHeader title="Chi tiết vật phẩm" showBack />
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} />}
+          contentContainerStyle={styles.content}>
+          {post ? <ItemSummary post={post} /> : !issue && <ActivityIndicator color={colors.indigo} />}
+          {!!issue && (
+            <View style={styles.card}>
+              <Text accessibilityRole="alert" style={styles.error}>{issue}</Text>
+              <PrimaryButton label="Thử lại" tone="secondary" disabled={refreshing} onPress={reload} />
             </View>
           )}
-          <View style={styles.imageScrim} />
-          <View style={styles.imageBadges}>
-            <FoundBadge />
-            <View style={styles.idPill}>
-              <Text style={styles.idPillText}>#{post.id.slice(-10).toUpperCase()}</Text>
-            </View>
-          </View>
-          <Text style={styles.imageTime}>{formatRelativeTime(post.createdAt)}</Text>
-        </View>
-
-        <View style={styles.body}>
-          <View style={styles.titleBlock}>
-            <Text style={styles.title}>{post.title}</Text>
-            <Text style={styles.location}>
-              ⌖ {post.campus} · {post.building} · {post.specificLocation}
-            </Text>
-            <View style={styles.badgeRow}>
-              <FoundPostStatusBadge status={post.status} />
-              <View style={styles.categoryPill}>
-                <Text style={styles.categoryText}>{post.category}</Text>
+          {post && !issue && (
+            <>
+              {match?.status === 'POSSIBLE' && <MatchHint match={match} />}
+              <View style={styles.row}>
+                <Text style={styles.heading}>Yêu cầu nhận đồ</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={refreshing}
+                  onPress={reload}
+                  style={styles.refresh}>
+                  <Text style={styles.link}>{refreshing ? 'Đang tải…' : 'Làm mới'}</Text>
+                </Pressable>
               </View>
-              <View style={styles.categoryPill}>
-                <Text style={styles.categoryText}>{post.color}</Text>
-              </View>
-            </View>
-          </View>
-
-          {matchedRecord?.status === 'COMPLETED' && (
-            <View style={styles.completedBanner}>
-              <View style={styles.completedIcon}>
-                <Text style={styles.completedIconText}>✓</Text>
-              </View>
-              <View style={styles.flex}>
-                <Text style={styles.completedTitle}>Đã hoàn tất</Text>
-                <Text style={styles.completedText}>
-                  Món đồ đã được trả lại cho chủ sở hữu.
-                </Text>
-              </View>
-            </View>
-          )}
-
-          {matchedRecord?.status === 'DISMISSED' && (
-            <View style={styles.dismissedBanner}>
-              <Text style={styles.dismissedTitle}>Đã đánh dấu không trùng khớp</Text>
-              <Text style={styles.dismissedText}>
-                Kết quả này đã được bỏ qua và không còn là thông báo đang hoạt động.
-              </Text>
-            </View>
-          )}
-
-          {matchedRecord && lostReport && matchedRecord.status === 'POSSIBLE' && (
-            <View style={styles.matchCard}>
-              <View style={styles.matchHeader}>
-                <View style={styles.matchTitleWrap}>
-                  <Text style={styles.matchEyebrow}>MATCHING THEO QUY TẮC</Text>
-                  <Text style={styles.matchTitle}>Vật phẩm có thể trùng khớp</Text>
-                </View>
-                <Text style={styles.matchScore}>{matchedRecord.score}/10</Text>
-              </View>
-              <Text style={styles.matchReport}>Báo mất: {lostReport.itemName}</Text>
-              <View style={styles.reasonWrap}>
-                {matchedRecord.reasons.map((reason) => (
-                  <View key={reason} style={styles.reasonPill}>
-                    <Text style={styles.reasonText}>✓ {reason}</Text>
-                  </View>
-                ))}
-              </View>
-              <MatchStatusBadge status={matchedRecord.status} />
-            </View>
-          )}
-
-          <View style={styles.infoGrid}>
-            <View style={styles.compactInfoCard}>
-              <Text style={styles.infoLabel}>THỜI GIAN NHẶT</Text>
-              <Text style={styles.infoValue}>{formatDateTime(post.foundAt)}</Text>
-            </View>
-            <View style={styles.compactInfoCard}>
-              <Text style={styles.infoLabel}>HIỆN ĐANG GIỮ TẠI</Text>
-              <Text style={styles.infoValue}>{post.custody}</Text>
-            </View>
-          </View>
-
-          <View style={styles.infoCard}>
-            <Text style={styles.eyebrow}>NGƯỜI NHẶT</Text>
-            <View style={styles.profileRow}>
-              <View style={styles.avatar}>
-                <Text style={styles.avatarText}>{finder?.initials ?? '?'}</Text>
-              </View>
-              <View style={styles.flex}>
-                <Text style={styles.finderName}>{finder?.name ?? 'Sinh viên HCMUT'}</Text>
-                <Text style={styles.finderFaculty}>{finder?.faculty ?? 'Tài khoản HCMUT'}</Text>
-              </View>
-              <Text style={styles.verified}>✓ Đã xác minh</Text>
-            </View>
-          </View>
-
-          <View style={styles.infoCard}>
-            <Text style={styles.sectionTitle}>Mô tả công khai</Text>
-            <Text style={styles.description}>{post.description}</Text>
-          </View>
-
-          <View style={styles.locationCard}>
-            <View style={styles.locationIcon}>
-              <Text style={styles.locationIconText}>⌖</Text>
-            </View>
-            <View style={styles.flex}>
-              <Text style={styles.locationCardTitle}>{post.building}</Text>
-              <Text style={styles.locationCardText}>{post.specificLocation}</Text>
-            </View>
-          </View>
-
-          {matchedRecord?.status === 'POSSIBLE' && !verificationOpen && (
-            <View style={styles.matchActions}>
-              <PrimaryButton
-                label="Không phải đồ của tôi"
-                onPress={() => dismissMatch(matchedRecord.id)}
-                style={styles.actionButton}
-                tone="secondary"
-              />
-              <PrimaryButton
-                label="Tiến hành xác minh"
-                onPress={() => setVerificationOpen(true)}
-                style={styles.actionButton}
-              />
-            </View>
-          )}
-
-          {matchedRecord?.status === 'POSSIBLE' && verificationOpen && (
-            <View style={styles.verificationCard}>
-              <View style={styles.verificationHeader}>
-                <View style={styles.verificationIcon}>
-                  <Text style={styles.verificationIconText}>✓</Text>
-                </View>
-                <View style={styles.flex}>
-                  <Text style={styles.verificationTitle}>Xác minh & kết nối an toàn</Text>
-                  <Text style={styles.verificationSubtitle}>
-                    Đối chiếu đặc điểm riêng tư trước khi hẹn bàn giao.
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.contactBox}>
-                <Text style={styles.contactLabel}>LIÊN HỆ NGƯỜI NHẶT</Text>
-                <Text style={styles.contactName}>{finder?.name ?? 'Sinh viên HCMUT'}</Text>
-                <Text style={styles.contactEmail}>{finder?.email ?? 'Email HCMUT chưa có'}</Text>
-              </View>
-
-              <View style={styles.safetyBox}>
-                <Text style={styles.safetyTitle}>Bàn giao an toàn</Text>
-                <Text style={styles.safetyText}>
-                  Gặp tại nơi công cộng trong khuôn viên HCMUT. Không chia sẻ mật khẩu hoặc mã xác
-                  thực. Hãy kiểm tra lại đặc điểm món đồ trước khi xác nhận.
-                </Text>
-              </View>
-
-              <FormField
-                label="Ghi chú xác minh"
-                hint="Không bắt buộc trong bản demo; chỉ dùng khi trao đổi trực tiếp với người nhặt.">
-                <FormTextInput
-                  maxLength={500}
-                  multiline
-                  onChangeText={setVerificationText}
-                  placeholder="Mô tả đặc điểm riêng tư hoặc nội dung đã đối chiếu..."
-                  value={verificationText}
+              {post.finderId !== currentUser.id && post.status === 'OPEN' && !active && (
+                <ClaimForm
+                  itemId={id}
+                  suggestedId={match?.status === 'POSSIBLE' ? match.lostReportId : undefined}
+                  onChanged={reload}
                 />
-              </FormField>
-
-              <FormField label="Ảnh chứng minh (không bắt buộc)">
-                <ImagePickerField
-                  description="Ảnh cũ của món đồ hoặc giấy tờ chứng minh liên quan."
-                  imageUri={proofImageUri}
-                  onChange={setProofImageUri}
-                />
-              </FormField>
-
-              <PrimaryButton
-                label="Đã nhận lại đồ"
-                onPress={() => setConfirmVisible(true)}
-                tone="success"
-              />
-              <Pressable onPress={() => setVerificationOpen(false)} style={styles.cancelButton}>
-                <Text style={styles.cancelText}>Thu gọn phần xác minh</Text>
-              </Pressable>
-            </View>
+              )}
+              {post.finderId === currentUser.id && !related.length && !activityLoading && (
+                <Text style={styles.caption}>Chưa có yêu cầu nào cho bài đăng của bạn.</Text>
+              )}
+              {post.status !== 'OPEN' && <Text style={styles.caption}>Bài đăng đã ngừng nhận yêu cầu.</Text>}
+              <ClaimsList itemId={id} onChanged={reload} />
+            </>
           )}
-        </View>
-      </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
 
-      <Modal
-        animationType="fade"
-        onRequestClose={() => setConfirmVisible(false)}
-        transparent
-        visible={confirmVisible}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.modalRoot}>
-          <Pressable style={styles.scrim} onPress={() => setConfirmVisible(false)} />
-          <SafeAreaView edges={['bottom']} style={styles.confirmSheet}>
-            <View style={styles.handle} />
-            <Text style={styles.confirmTitle}>Xác nhận đã nhận lại đồ?</Text>
-            <Text style={styles.confirmText}>
-              Thao tác này sẽ đánh dấu báo mất là ĐÃ TÌM LẠI, bài nhặt đồ là ĐÃ TRẢ và hoàn tất
-              matching.
-            </Text>
-            <PrimaryButton label="Xác nhận đã nhận lại đồ" onPress={handleComplete} tone="success" />
-            <PrimaryButton
-              label="Chưa, quay lại kiểm tra"
-              onPress={() => setConfirmVisible(false)}
-              tone="secondary"
-            />
-          </SafeAreaView>
-        </KeyboardAvoidingView>
-      </Modal>
+function ItemSummary({ post }: { post: FoundPost }) {
+  const [badImage, setBadImage] = useState('');
+  const image = post.imageUri || post.imageUrl;
+  return (
+    <View style={styles.card}>
+      {!!image && image !== badImage && (
+        <Image source={{ uri: image }} accessibilityLabel={post.title} resizeMode="contain"
+          onError={() => setBadImage(image)} style={styles.image} />
+      )}
+      <View style={styles.row}>
+        <FoundPostStatusBadge status={post.status} />
+        <Text style={styles.caption}>Đăng {formatRelativeTime(post.createdAt).toLowerCase()}</Text>
+      </View>
+      <Text style={styles.title} accessibilityRole="header">{post.title}</Text>
+      <Text style={styles.meta}>{[post.category, post.color].filter(Boolean).join(' · ')}</Text>
+      {!!post.description && <Text style={styles.body}>{post.description}</Text>}
+      <View style={styles.details}>
+        <Text style={styles.label}>ĐỊA ĐIỂM VÀ THỜI GIAN NHẶT</Text>
+        <Text style={styles.body}>{[post.campus, post.building, post.specificLocation].filter(Boolean).join(' · ')}</Text>
+        <Text style={styles.body}>{formatDateTime(post.foundAt)}</Text>
+      </View>
+      <Text style={styles.label}>NGƯỜI NHẶT</Text>
+      <Text style={styles.body}>
+        {post.finder ? post.finder.fullName + ' · ' + post.finder.maskedStudentId : 'Thành viên BKonnect'}
+      </Text>
+      <Text style={styles.caption}>{post.custody}</Text>
+    </View>
+  );
+}
+
+function MatchHint({ match }: { match: Match }) {
+  const { dismissMatch, markMatchRead, lostReports } = useAppState();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const report = lostReports.find(item => item.id === match.lostReportId);
+  useEffect(() => {
+    if (!match.isRead) void markMatchRead(match.id);
+  }, [markMatchRead, match.id, match.isRead]);
+  async function dismiss() {
+    setBusy(true);
+    try {
+      await dismissMatch(match.id);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Chưa thể bỏ qua gợi ý.');
+    } finally { setBusy(false); }
+  }
+  return (
+    <View style={[styles.card, styles.suggestion]}>
+      <View style={styles.row}>
+        <Text style={styles.heading}>Có thể là {report?.itemName || 'đồ của bạn'}</Text>
+        <Text style={styles.score}>{match.score}/10</Text>
+      </View>
+      <Text style={styles.body}>{match.reasons.join(' · ')}</Text>
+      {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+      <PrimaryButton label="Bỏ qua gợi ý" tone="secondary" disabled={busy} onPress={dismiss} />
+    </View>
+  );
+}
+
+function ClaimForm({ itemId, suggestedId, onChanged }: {
+  itemId: string;
+  suggestedId?: string;
+  onChanged: () => Promise<void>;
+}) {
+  const { claims, lostReports } = useAppState();
+  const [note, setNote] = useState('');
+  const [phone, setPhone] = useState('');
+  const [selection, setSelection] = useState<string>();
+  const [error, setError] = useState('');
+  const [sending, setSending] = useState(false);
+  const reserved = new Set(claims.filter(c => c.status === 'ACCEPTED').map(c => c.lostPostId));
+  const available = lostReports.filter(l => l.status === 'SEARCHING' && !reserved.has(l.id));
+  const options = [
+    { id: '', label: 'Không liên kết bài báo mất' },
+    ...available.map(l => ({ id: l.id, label: l.itemName + ' · ' + formatDateTime(l.lostAt) + ' · #' + l.id.slice(-6) })),
+  ];
+  const selected = options.find(option => option.id === (selection ?? suggestedId)) ?? options[0];
+
+  async function send() {
+    if (sending) return;
+    if (!note.trim()) return setError('Hãy mô tả một dấu hiệu riêng để người nhặt đối chiếu.');
+    const contactPhone = phone.replace(/[\s()-]/g, '');
+    if (contactPhone && !/^\+?\d{8,15}$/.test(contactPhone)) return setError('Kiểm tra lại số điện thoại của bạn.');
+    setSending(true);
+    setError('');
+    try {
+      const response = await apiFetch<Claim>('/items/' + encodeURIComponent(itemId) + '/claim', {
+        method: 'POST',
+        body: { note: note.trim(), lostPostId: selected.id || undefined, contactPhone: contactPhone || undefined },
+      });
+      if (!response.success) setError(response.message || 'Chưa gửi được yêu cầu.');
+      if (response.success || response.statusCode === 409) await onChanged();
+    } finally { setSending(false); }
+  }
+
+  return (
+    <View style={styles.card}>
+      <Text style={styles.body}>Gửi bằng chứng riêng cho người nhặt. Đừng ghi số giấy tờ, mật khẩu hoặc mã xác thực.</Text>
+      {available.length > 0 && (
+        <FormField label="Bài báo mất của bạn" hint="Bài được liên kết sẽ tự đóng khi hai bên xác nhận đã giao nhận.">
+          <SelectField title="Liên kết bài báo mất" value={selected.label}
+            options={options.map(option => option.label)}
+            onChange={label => setSelection(options.find(option => option.label === label)?.id)} />
+        </FormField>
+      )}
+      <FormField label="Đặc điểm riêng" required hint="Chỉ bạn và người nhặt xem được nội dung này.">
+        <FormTextInput
+          accessibilityLabel="Đặc điểm riêng"
+          maxLength={1000}
+          multiline
+          editable={!sending}
+          value={note}
+          onChangeText={setNote}
+          placeholder="Ví dụ, trong ngăn nhỏ có một vé xem phim…"
+        />
+      </FormField>
+      <FormField label="Số điện thoại (tùy chọn)"
+        hint="Khi người nhặt chấp nhận, họ sẽ thấy số này hoặc email BKonnect của bạn nếu bạn để trống.">
+        <FormTextInput accessibilityLabel="Số điện thoại" keyboardType="phone-pad" maxLength={22}
+          editable={!sending} value={phone} onChangeText={setPhone} placeholder="Có thể để trống" />
+      </FormField>
+      {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+      <PrimaryButton label={sending ? 'Đang gửi…' : 'Gửi yêu cầu nhận đồ'} disabled={sending} onPress={send} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  screen: { backgroundColor: colors.background, flex: 1 },
-  content: { alignSelf: 'center', maxWidth: 640, paddingBottom: 32, width: '100%' },
-  imageWrap: { backgroundColor: colors.indigoSoft, height: 294, overflow: 'hidden', position: 'relative' },
-  heroImage: { height: '100%', width: '100%' },
-  heroPlaceholder: { alignItems: 'center', justifyContent: 'center' },
-  heroPlaceholderText: { color: colors.indigo, fontSize: 18, fontWeight: '900' },
-  imageScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.12)' },
-  imageBadges: { flexDirection: 'row', gap: 6, left: 14, position: 'absolute', top: 14 },
-  idPill: { backgroundColor: 'rgba(0,0,86,0.84)', borderRadius: radii.pill, paddingHorizontal: 10, paddingVertical: 4 },
-  idPillText: { color: colors.white, fontSize: 10, fontWeight: '800' },
-  imageTime: { backgroundColor: 'rgba(0,0,0,0.58)', borderRadius: radii.pill, bottom: 14, color: colors.white, fontSize: 11, fontWeight: '700', paddingHorizontal: 10, paddingVertical: 5, position: 'absolute', right: 14 },
-  body: { gap: 14, padding: 16 },
-  titleBlock: { gap: 7 },
-  title: { color: colors.text, fontSize: 22, fontWeight: '800', lineHeight: 29 },
-  location: { color: '#454653', fontSize: 12, lineHeight: 18 },
-  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  categoryPill: { backgroundColor: colors.indigoSoft, borderRadius: radii.pill, paddingHorizontal: 9, paddingVertical: 4 },
-  categoryText: { color: colors.indigo, fontSize: 10, fontWeight: '800' },
-  completedBanner: { alignItems: 'center', backgroundColor: colors.successSoft, borderColor: '#A7F3D0', borderRadius: radii.medium, borderWidth: 1, flexDirection: 'row', gap: 10, padding: 12 },
-  completedIcon: { alignItems: 'center', backgroundColor: colors.success, borderRadius: 14, height: 34, justifyContent: 'center', width: 34 },
-  completedIconText: { color: colors.white, fontWeight: '900' },
-  completedTitle: { color: '#047857', fontSize: 15, fontWeight: '800' },
-  completedText: { color: '#065F46', fontSize: 12, lineHeight: 17, marginTop: 2 },
-  dismissedBanner: { backgroundColor: colors.dangerSoft, borderColor: '#FECDD3', borderRadius: radii.medium, borderWidth: 1, padding: 12 },
-  dismissedTitle: { color: colors.danger, fontSize: 13, fontWeight: '800' },
-  dismissedText: { color: '#881337', fontSize: 11, lineHeight: 17, marginTop: 3 },
-  matchCard: { backgroundColor: colors.warningSoft, borderColor: '#FDE68A', borderRadius: radii.large, borderWidth: 1, gap: 11, padding: 14 },
-  matchHeader: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
-  matchTitleWrap: { flex: 1 },
-  matchEyebrow: { color: colors.warning, fontSize: 9, fontWeight: '900', letterSpacing: 0.6 },
-  matchTitle: { color: '#78350F', fontSize: 16, fontWeight: '900', marginTop: 2 },
-  matchScore: { color: colors.warning, fontSize: 24, fontWeight: '900' },
-  matchReport: { color: '#78350F', fontSize: 12, fontWeight: '700' },
-  reasonWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  reasonPill: { backgroundColor: '#FEF3C7', borderRadius: radii.pill, paddingHorizontal: 9, paddingVertical: 5 },
-  reasonText: { color: '#92400E', fontSize: 10, fontWeight: '700' },
-  infoGrid: { flexDirection: 'row', gap: 10 },
-  compactInfoCard: { backgroundColor: colors.indigoTint, borderRadius: radii.medium, flex: 1, gap: 4, padding: 11 },
-  infoLabel: { color: colors.textMuted, fontSize: 9, fontWeight: '800', letterSpacing: 0.4 },
-  infoValue: { color: colors.text, fontSize: 12, fontWeight: '700', lineHeight: 17 },
-  infoCard: { backgroundColor: colors.card, borderRadius: radii.medium, gap: 8, padding: 14, ...shadows.card },
-  eyebrow: { color: '#454653', fontSize: 10, fontWeight: '800', letterSpacing: 0.8 },
-  profileRow: { alignItems: 'center', flexDirection: 'row', gap: 9 },
-  avatar: { alignItems: 'center', backgroundColor: '#E0E0FF', borderRadius: 14, height: 42, justifyContent: 'center', width: 42 },
-  avatarText: { color: colors.indigoDark, fontSize: 14, fontWeight: '800' },
-  finderName: { color: colors.text, fontSize: 15, fontWeight: '800' },
-  finderFaculty: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
-  verified: { color: colors.blueDark, fontSize: 10, fontWeight: '800' },
-  sectionTitle: { color: colors.text, fontSize: 14, fontWeight: '800' },
-  description: { color: '#454653', fontSize: 14, lineHeight: 22 },
-  locationCard: { alignItems: 'center', backgroundColor: colors.indigoTint, borderRadius: radii.medium, flexDirection: 'row', gap: 10, padding: 10 },
-  locationIcon: { alignItems: 'center', backgroundColor: 'rgba(0,98,159,0.1)', borderRadius: radii.small, height: 38, justifyContent: 'center', width: 38 },
-  locationIconText: { color: colors.blueDark, fontSize: 20, fontWeight: '800' },
-  locationCardTitle: { color: colors.text, fontSize: 13, fontWeight: '800' },
-  locationCardText: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
-  matchActions: { flexDirection: 'row', gap: 10 },
-  actionButton: { flex: 1, minHeight: 50 },
-  verificationCard: { backgroundColor: colors.card, borderColor: '#BFDBFE', borderRadius: radii.large, borderWidth: 1, gap: 14, padding: 15, ...shadows.floating },
-  verificationHeader: { alignItems: 'center', flexDirection: 'row', gap: 10 },
-  verificationIcon: { alignItems: 'center', backgroundColor: colors.blueSoft, borderRadius: radii.medium, height: 42, justifyContent: 'center', width: 42 },
-  verificationIconText: { color: colors.blue, fontSize: 19, fontWeight: '900' },
-  verificationTitle: { color: colors.text, fontSize: 16, fontWeight: '900' },
-  verificationSubtitle: { color: colors.textMuted, fontSize: 11, marginTop: 3 },
-  contactBox: { backgroundColor: colors.indigoTint, borderRadius: radii.medium, padding: 12 },
-  contactLabel: { color: colors.textMuted, fontSize: 9, fontWeight: '800', letterSpacing: 0.5 },
-  contactName: { color: colors.text, fontSize: 14, fontWeight: '800', marginTop: 5 },
-  contactEmail: { color: colors.blueDark, fontSize: 12, marginTop: 2 },
-  safetyBox: { backgroundColor: colors.warningSoft, borderRadius: radii.medium, padding: 12 },
-  safetyTitle: { color: colors.warning, fontSize: 13, fontWeight: '800' },
-  safetyText: { color: '#78350F', fontSize: 11, lineHeight: 17, marginTop: 4 },
-  cancelButton: { alignItems: 'center', padding: 8 },
-  cancelText: { color: colors.textMuted, fontSize: 12, fontWeight: '700' },
-  notFound: { alignItems: 'center', flex: 1, gap: 18, justifyContent: 'center', padding: 24 },
-  notFoundTitle: { color: colors.text, fontSize: 20, fontWeight: '800' },
-  modalRoot: { flex: 1, justifyContent: 'flex-end' },
-  scrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(19,27,46,0.64)' },
-  confirmSheet: { backgroundColor: colors.card, borderTopLeftRadius: 22, borderTopRightRadius: 22, gap: 13, padding: 18, paddingTop: 10 },
-  handle: { alignSelf: 'center', backgroundColor: colors.borderStrong, borderRadius: 2, height: 4, marginBottom: 6, width: 42 },
-  confirmTitle: { color: colors.text, fontSize: 19, fontWeight: '900', textAlign: 'center' },
-  confirmText: { color: colors.textMuted, fontSize: 13, lineHeight: 20, textAlign: 'center' },
+  screen: { flex: 1, backgroundColor: colors.background },
+  content: { width: '100%', maxWidth: 640, alignSelf: 'center', padding: 16, paddingBottom: 32, gap: 14 },
+  card: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: radii.large, padding: 15, gap: 11 },
+  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+  title: { color: colors.indigoDark, fontSize: 23, lineHeight: 30, fontWeight: '800' },
+  heading: { color: colors.text, fontSize: 17, fontWeight: '800', flexShrink: 1 },
+  meta: { color: colors.blueDark, fontWeight: '700', fontSize: 13 },
+  body: { color: colors.text, fontSize: 14, lineHeight: 21 },
+  caption: { color: colors.textMuted, fontSize: 13, lineHeight: 19 },
+  label: { color: colors.textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 0.45 },
+  details: { gap: 5, padding: 12, backgroundColor: colors.indigoTint, borderRadius: radii.medium },
+  image: { width: '100%', height: 230, backgroundColor: colors.backgroundCool, borderRadius: radii.medium },
+  refresh: { minHeight: 44, paddingHorizontal: 4, justifyContent: 'center' },
+  link: { color: colors.blueDark, fontSize: 14, fontWeight: '700' },
+  suggestion: { backgroundColor: colors.warningSoft, borderColor: '#FDE68A' },
+  score: { color: colors.warning, fontSize: 19, fontWeight: '800' },
+  error: { color: colors.danger, fontSize: 14, lineHeight: 20 },
 });

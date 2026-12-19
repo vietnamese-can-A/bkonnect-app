@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+
 import {
   ActivityIndicator,
   Pressable,
@@ -18,75 +18,33 @@ import {
   MatchStatusBadge,
 } from '@/components/status-badge';
 import { colors, radii, shadows } from '@/constants/theme';
-import { useAppState } from '@/features/app-state/app-state-context';
-import { apiFetch } from '@/services/apiService';
-import type { FoundPost, LostReport, Match } from '@/types/domain';
+import { useAppState, useActivityRefresh } from '@/features/app-state/app-state-context';
+import { ClaimsList } from '@/features/claims/claims-list';
+import { ManagePost } from '@/features/posts/manage-post';
 import { formatDateTime } from '@/utils/date';
 
-type ActivityMode = 'LOST' | 'FOUND' | 'MATCH';
+type ActivityMode = 'LOST' | 'FOUND' | 'MATCH' | 'CLAIMS';
 
 export default function ActivityScreen() {
-  const { markMatchRead } = useAppState();
-
-  const [mode, setMode] = useState<ActivityMode>('LOST');
-  const [isLoading, setIsLoading] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-
-  const [lostReports, setLostReports] = useState<LostReport[]>([]);
-  const [foundPosts, setFoundPosts] = useState<FoundPost[]>([]);
-  const [matches, setMatches] = useState<Match[]>([]);
-
-  // Gọi API lấy dữ liệu hoạt động của người dùng
-  const fetchActivities = useCallback(async (isRefresh = false) => {
-    if (isRefresh) {
-      setIsRefreshing(true);
-    } else {
-      setIsLoading(true);
-    }
-
-    try {
-      const response = await apiFetch<{
-        lostReports: LostReport[];
-        foundPosts: FoundPost[];
-        matches: Match[];
-      }>('/user/activities');
-
-      if (response.success && response.data) {
-        setLostReports(response.data.lostReports || []);
-        setFoundPosts(response.data.foundPosts || []);
-        setMatches(response.data.matches || []);
-      } else {
-        setLostReports([]);
-        setFoundPosts([]);
-        setMatches([]);
-      }
-    } catch (err) {
-      console.error('Fetch activities error:', err);
-      setLostReports([]);
-      setFoundPosts([]);
-      setMatches([]);
-    } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchActivities();
-  }, [fetchActivities]);
-
+  useActivityRefresh();
+  const { markMatchRead, refreshActivities, lostReports, foundPosts, matchedFoundPosts, matches,
+    activityError, activityLoading, claims } = useAppState();
+  const params = useLocalSearchParams<{ mode?: string }>();
+  const mode: ActivityMode = ['FOUND','CLAIMS','MATCH'].includes(params.mode ?? '') ? params.mode as ActivityMode : 'LOST';
+  const waiting = claims.filter(c => c.status === 'PENDING' || c.status === 'ACCEPTED').length;
+  const isLoading = activityLoading && !foundPosts.length && !lostReports.length && !claims.length;
   return (
     <SafeAreaView edges={['bottom']} style={styles.safeArea}>
-      <AppHeader title="Hoạt động của tôi" subtitle="Báo mất · Đồ đã nhặt · Matching" />
+      <AppHeader title="Hoạt động của tôi" subtitle="Báo mất · Đồ đã nhặt · Nhận và trả đồ" />
 
       <ScrollView
-        contentContainerStyle={styles.content}
+        key={mode} contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
             colors={[colors.indigo]}
-            onRefresh={() => fetchActivities(true)}
-            refreshing={isRefreshing}
+            onRefresh={refreshActivities}
+            refreshing={activityLoading && !isLoading}
             tintColor={colors.indigo}
           />
         }>
@@ -97,17 +55,18 @@ export default function ActivityScreen() {
         </View>
 
         <View style={styles.segment}>
-          {(['LOST', 'FOUND', 'MATCH'] as ActivityMode[]).map((item) => {
+          {(['LOST', 'FOUND', 'MATCH', 'CLAIMS'] as ActivityMode[]).map((item) => {
             const active = mode === item;
             const labels: Record<ActivityMode, string> = {
               LOST: 'Báo mất',
               FOUND: 'Đã nhặt',
               MATCH: 'Khớp',
+              CLAIMS: waiting ? 'Yêu cầu (' + waiting + ')' : 'Yêu cầu',
             };
             return (
               <Pressable
                 key={item}
-                onPress={() => setMode(item)}
+                onPress={() => router.setParams({ mode: item })}
                 style={[styles.segmentButton, active && styles.segmentButtonActive]}>
                 <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
                   {labels[item]}
@@ -117,13 +76,18 @@ export default function ActivityScreen() {
           })}
         </View>
 
-        {isLoading && !isRefreshing ? (
+        <Pressable onPress={() => void refreshActivities()} disabled={activityLoading}>
+          <Text style={styles.openText}>{activityLoading ? 'Đang cập nhật…' : '↻  Làm mới hoạt động'}</Text>
+        </Pressable>
+        {!!activityError && <Text accessibilityRole="alert" style={{ color: colors.danger }}>{activityError}</Text>}
+        {isLoading ? (
           <View style={styles.loadingBox}>
             <ActivityIndicator color={colors.indigo} size="large" />
             <Text style={styles.loadingText}>Đang tải hoạt động...</Text>
           </View>
         ) : (
           <>
+            {mode === 'CLAIMS' && <ClaimsList />}
             {mode === 'LOST' && (
               <View style={styles.list}>
                 <View style={styles.sectionHeading}>
@@ -139,8 +103,8 @@ export default function ActivityScreen() {
                     (match) => match.lostReportId === report.id,
                   );
                   return (
+                    <View key={report.id}>
                     <Pressable
-                      key={report.id}
                       onPress={() =>
                         router.push({ pathname: '/matches', params: { lostReportId: report.id } })
                       }
@@ -152,7 +116,7 @@ export default function ActivityScreen() {
                         <View style={styles.cardCopy}>
                           <Text style={styles.cardTitle}>{report.itemName}</Text>
                           <Text style={styles.cardMeta}>
-                            {report.category} · {report.color}
+                            {[report.category, report.color].filter(Boolean).join(' · ')}
                           </Text>
                         </View>
                         <LostReportStatusBadge status={report.status} />
@@ -166,6 +130,8 @@ export default function ActivityScreen() {
                         <Text style={styles.openText}>Xem kết quả ›</Text>
                       </View>
                     </Pressable>
+                    {report.status === 'SEARCHING' && <ManagePost type="LOST" id={report.id} />}
+                    </View>
                   );
                 })}
 
@@ -183,13 +149,15 @@ export default function ActivityScreen() {
                   <Text style={styles.count}>{foundPosts.length}</Text>
                 </View>
                 {foundPosts.map((post) => (
+                  <View key={post.id}>
                   <FoundPostCard
-                    key={post.id}
                     onPress={() =>
                       router.push({ pathname: '/found/[id]', params: { id: post.id } })
                     }
                     post={post}
                   />
+                  {post.status === 'OPEN' && <ManagePost type="FOUND" id={post.id} />}
+                  </View>
                 ))}
                 {foundPosts.length === 0 && (
                   <EmptyState text="Bạn chưa đăng món đồ nhặt được nào." />
@@ -202,13 +170,13 @@ export default function ActivityScreen() {
                 <View style={styles.sectionHeading}>
                   <View>
                     <Text style={styles.heading}>Khớp tiềm năng</Text>
-                    <Text style={styles.sectionHint}>POSSIBLE · DISMISSED · COMPLETED</Text>
+                    <Text style={styles.sectionHint}>Chọn một gợi ý để xem chi tiết</Text>
                   </View>
                   <Text style={styles.count}>{matches.length}</Text>
                 </View>
                 {matches.map((match) => {
                   const report = lostReports.find((item) => item.id === match.lostReportId);
-                  const post = foundPosts.find((item) => item.id === match.foundPostId);
+                  const post = matchedFoundPosts.find((item) => item.id === match.foundPostId);
                   if (!report || !post) return null;
                   return (
                     <Pressable
@@ -275,7 +243,7 @@ function EmptyState({ text }: { text: string }) {
 
 const styles = StyleSheet.create({
   safeArea: { backgroundColor: colors.background, flex: 1 },
-  content: { gap: 14, padding: 16, paddingBottom: 32 },
+  content: { width: '100%', maxWidth: 660, alignSelf: 'center', gap: 14, padding: 16, paddingBottom: 32 },
   summaryRow: { flexDirection: 'row', gap: 8 },
   summaryCard: { backgroundColor: colors.indigoSoft, borderRadius: radii.large, flex: 1, padding: 13 },
   summaryValue: { color: colors.indigo, fontSize: 24, fontWeight: '900' },

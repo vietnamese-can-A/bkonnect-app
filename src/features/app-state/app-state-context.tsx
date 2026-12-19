@@ -1,253 +1,135 @@
-import { createContext, type PropsWithChildren, useContext, useMemo, useReducer } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type PropsWithChildren } from 'react';
+import { AppState } from 'react-native';
+import { apiFetch, client } from '@/services/apiService';
+import type { Account } from '@/services/client';
+import type { Activities, User } from '@/types/domain';
 
-import { calculateMatch, MATCH_THRESHOLD } from '@/features/matches/calculate-match';
-import {
-  currentUser,
-  seedFoundPosts,
-  seedLostReports,
-  seedMatches,
-  seedUsers,
-} from '@/features/posts/mock-data';
-import type {
-  CreateResult,
-  FoundPost,
-  LostReport,
-  Match,
-  NewFoundPostInput,
-  NewLostReportInput,
-  User,
-} from '@/types/domain';
-
-type AppState = {
-  users: User[];
+const empty: Activities = { lostReports: [], foundPosts: [], matchedFoundPosts: [], matches: [], claims: [] };
+type Registration = { fullName: string; studentId: string; email: string; password: string };
+type AuthState = {
+  user: User | null;
+  pendingEmail: string | null;
+  mailFailed: boolean;
+  initializing: boolean;
+  restoreError: string;
+  retry: () => void;
+  logout: () => Promise<void>;
+  login: (identifier: string, password: string, remember: boolean) => Promise<void>;
+  register: (data: Registration) => Promise<void>;
+  verify: (code: string) => Promise<void>;
+};
+type ActivityState = Activities & {
   currentUser: User;
-  isAuthenticated: boolean;
-  lostReports: LostReport[];
-  foundPosts: FoundPost[];
-  matches: Match[];
+  activityError: string;
+  activityLoading: boolean;
+  refreshActivities: () => Promise<void>;
+  markMatchRead: (id: string) => Promise<void>;
+  dismissMatch: (id: string) => Promise<void>;
 };
+const AuthContext = createContext<AuthState | null>(null);
+const ActivityContext = createContext<ActivityState | null>(null);
 
-type AppAction =
-  | { type: 'LOGIN'; userId: string }
-  | { type: 'LOGOUT' }
-  | { type: 'SWITCH_USER'; userId: string }
-  | { type: 'ADD_LOST_REPORT'; report: LostReport; matches: Match[] }
-  | { type: 'ADD_FOUND_POST'; post: FoundPost; matches: Match[] }
-  | { type: 'MARK_MATCH_READ'; matchId: string }
-  | { type: 'DISMISS_MATCH'; matchId: string }
-  | { type: 'COMPLETE_MATCH'; matchId: string };
-
-type AppStateContextValue = AppState & {
-  /** Mock login: khớp MSSV hoặc email HCMUT, mật khẩu chỉ cần không rỗng. */
-  login: (identifier: string, password: string) => boolean;
-  logout: () => void;
-  switchUser: (userId: string) => void;
-  createLostReport: (input: NewLostReportInput) => CreateResult;
-  createFoundPost: (input: NewFoundPostInput) => CreateResult;
-  markMatchRead: (matchId: string) => void;
-  dismissMatch: (matchId: string) => void;
-  completeMatch: (matchId: string) => void;
-  getUser: (userId: string) => User | undefined;
-};
-
-const initialState: AppState = {
-  users: seedUsers,
-  currentUser,
-  isAuthenticated: false,
-  lostReports: seedLostReports,
-  foundPosts: seedFoundPosts,
-  matches: seedMatches,
-};
-
-let localIdCounter = 0;
-
-function createId(prefix: string) {
-  localIdCounter += 1;
-  return `${prefix}-${Date.now()}-${localIdCounter}`;
-}
-
-function buildPotentialMatches(
-  lostReports: LostReport[],
-  foundPosts: FoundPost[],
-  existingMatches: Match[],
-) {
-  const existingPairs = new Set(
-    existingMatches.map((match) => `${match.lostReportId}:${match.foundPostId}`),
-  );
-  const matches: Match[] = [];
-
-  lostReports
-    .filter((report) => report.status === 'SEARCHING')
-    .forEach((report) => {
-      foundPosts
-        .filter((post) => post.status === 'OPEN')
-        .forEach((post) => {
-          const pairKey = `${report.id}:${post.id}`;
-          if (existingPairs.has(pairKey)) return;
-
-          const calculation = calculateMatch(report, post);
-          if (calculation.score < MATCH_THRESHOLD) return;
-
-          existingPairs.add(pairKey);
-          matches.push({
-            id: createId('match'),
-            lostReportId: report.id,
-            foundPostId: post.id,
-            score: calculation.score,
-            reasons: calculation.reasons,
-            status: 'POSSIBLE',
-            isRead: false,
-            createdAt: new Date().toISOString(),
-          });
-        });
-    });
-
-  return matches;
-}
-
-function appReducer(state: AppState, action: AppAction): AppState {
-  switch (action.type) {
-    case 'LOGIN': {
-      const nextUser = state.users.find((user) => user.id === action.userId);
-      return nextUser ? { ...state, currentUser: nextUser, isAuthenticated: true } : state;
-    }
-    case 'LOGOUT':
-      return { ...state, isAuthenticated: false };
-    case 'SWITCH_USER': {
-      const nextUser = state.users.find((user) => user.id === action.userId);
-      return nextUser ? { ...state, currentUser: nextUser } : state;
-    }
-    case 'ADD_LOST_REPORT':
-      return {
-        ...state,
-        lostReports: [action.report, ...state.lostReports],
-        matches: [...action.matches, ...state.matches],
-      };
-    case 'ADD_FOUND_POST':
-      return {
-        ...state,
-        foundPosts: [action.post, ...state.foundPosts],
-        matches: [...action.matches, ...state.matches],
-      };
-    case 'MARK_MATCH_READ':
-      return {
-        ...state,
-        matches: state.matches.map((match) =>
-          match.id === action.matchId ? { ...match, isRead: true } : match,
-        ),
-      };
-    case 'DISMISS_MATCH':
-      return {
-        ...state,
-        matches: state.matches.map((match) =>
-          match.id === action.matchId && match.status === 'POSSIBLE'
-            ? { ...match, status: 'DISMISSED', isRead: true }
-            : match,
-        ),
-      };
-    case 'COMPLETE_MATCH': {
-      const completedMatch = state.matches.find(
-        (match) => match.id === action.matchId && match.status === 'POSSIBLE',
-      );
-      if (!completedMatch) return state;
-
-      return {
-        ...state,
-        lostReports: state.lostReports.map((report) =>
-          report.id === completedMatch.lostReportId
-            ? { ...report, status: 'RECOVERED' }
-            : report,
-        ),
-        foundPosts: state.foundPosts.map((post) =>
-          post.id === completedMatch.foundPostId ? { ...post, status: 'RETURNED' } : post,
-        ),
-        matches: state.matches.map((match) => {
-          if (match.id === completedMatch.id) {
-            return { ...match, status: 'COMPLETED', isRead: true };
-          }
-
-          const conflictsWithCompletion =
-            match.status === 'POSSIBLE' &&
-            (match.lostReportId === completedMatch.lostReportId ||
-              match.foundPostId === completedMatch.foundPostId);
-
-          return conflictsWithCompletion
-            ? { ...match, status: 'DISMISSED', isRead: true }
-            : match;
-        }),
-      };
-    }
-    default:
-      return state;
-  }
-}
-
-const AppStateContext = createContext<AppStateContextValue | null>(null);
-
-export function AppStateProvider({ children }: PropsWithChildren) {
-  const [state, dispatch] = useReducer(appReducer, initialState);
-
-  const value = useMemo<AppStateContextValue>(
-    () => ({
-      ...state,
-      login: (identifier, password) => {
-        const key = identifier.trim().toLowerCase();
-        if (!key || !password) return false;
-
-        const user = state.users.find(
-          (item) =>
-            item.studentId === key ||
-            item.email.toLowerCase() === key ||
-            item.email.toLowerCase().split('@')[0] === key,
-        );
-        if (!user) return false;
-
-        dispatch({ type: 'LOGIN', userId: user.id });
-        return true;
-      },
-      logout: () => dispatch({ type: 'LOGOUT' }),
-      switchUser: (userId) => dispatch({ type: 'SWITCH_USER', userId }),
-      createLostReport: (input) => {
-        const report: LostReport = {
-          ...input,
-          id: createId('lost'),
-          ownerId: state.currentUser.id,
-          status: 'SEARCHING',
-          createdAt: new Date().toISOString(),
-        };
-        const matches = buildPotentialMatches([report], state.foundPosts, state.matches);
-        dispatch({ type: 'ADD_LOST_REPORT', report, matches });
-        return { id: report.id, matchCount: matches.length };
-      },
-      createFoundPost: (input) => {
-        const post: FoundPost = {
-          ...input,
-          id: createId('found'),
-          finderId: state.currentUser.id,
-          status: 'OPEN',
-          createdAt: new Date().toISOString(),
-        };
-        const matches = buildPotentialMatches(state.lostReports, [post], state.matches);
-        dispatch({ type: 'ADD_FOUND_POST', post, matches });
-        return { id: post.id, matchCount: matches.length };
-      },
-      markMatchRead: (matchId) => dispatch({ type: 'MARK_MATCH_READ', matchId }),
-      dismissMatch: (matchId) => dispatch({ type: 'DISMISS_MATCH', matchId }),
-      completeMatch: (matchId) => dispatch({ type: 'COMPLETE_MATCH', matchId }),
-      getUser: (userId) => state.users.find((user) => user.id === userId),
-    }),
-    [state],
-  );
-
-  return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;
+export function useAuth() {
+  const auth = useContext(AuthContext);
+  if (!auth) throw new Error('Missing AuthProvider');
+  return auth;
 }
 
 export function useAppState() {
-  const context = useContext(AppStateContext);
+  const activity = useContext(ActivityContext);
+  if (!activity) throw new Error('Missing ActivityProvider');
+  return activity;
+}
 
-  if (!context) {
-    throw new Error('useAppState must be used inside AppStateProvider');
-  }
+function toUser(account: Account): User {
+  const initials = account.fullName.trim().split(/\s+/).slice(-2).map(word => word.charAt(0)).join('').toUpperCase();
+  return { id: account.id, name: account.fullName, email: account.email, studentId: account.studentId,
+    verified: account.verified, faculty: '', initials };
+}
 
-  return context;
+export function AuthProvider({ children }: PropsWithChildren) {
+  const [account, setAccount] = useState<(Account & { mailFailed?: boolean }) | null>(null);
+  const [initializing, setInitializing] = useState(true);
+  const [restoreError, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    client.onExpired(() => { if (active) { setAccount(null); setError(''); } });
+    void client.restore()
+      .then(value => { if (active) setAccount(value); })
+      .catch(error => { if (active) setError(error.message || 'Chưa đọc được phiên đăng nhập.'); })
+      .finally(() => { if (active) setInitializing(false); });
+    return () => { active = false; };
+  }, [attempt]);
+
+  const auth: AuthState = {
+    user: account && !account.requiresVerification ? toUser(account) : null,
+    pendingEmail: account?.requiresVerification ? account.email : null,
+    mailFailed: !!account?.mailFailed,
+    initializing, restoreError,
+    retry() { setInitializing(true); setError(''); setAttempt(v => v + 1); },
+    async login(identifier, password, remember) {
+      setAccount(await client.authenticate('login', { identifier: identifier.trim(), password, remember }, remember));
+    },
+    async register(data) { setAccount(await client.authenticate('register', data, false)); },
+    async verify(code) {
+      if (!account) return;
+      await client.code('verify-email', { email: account.email, code: code.trim() });
+      setAccount(await client.restore());
+    },
+    async logout() { await client.logout(); },
+  };
+  return <AuthContext.Provider value={auth}>{children}</AuthContext.Provider>;
+}
+
+// Mounted only inside protected routes, keyed by user so private state never crosses accounts.
+export function ActivityProvider({ user, children }: PropsWithChildren<{ user: User }>) {
+  const [items, setItems] = useState(empty);
+  const [activityError, setError] = useState('');
+  const [activityLoading, setLoading] = useState(true);
+  const sequence = useRef(0);
+  const refreshActivities = useCallback(async () => {
+    const id = ++sequence.current;
+    setLoading(true);
+    const response = await apiFetch<Activities>('/user/activities');
+    if (id !== sequence.current) return;
+    if (response.data) {
+      setItems(response.data);
+      setError('');
+    } else setError(response.message || 'Chưa tải được hoạt động.');
+    setLoading(false);
+  }, []);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') void refreshActivities();
+    });
+    return () => subscription.remove();
+  }, [refreshActivities]);
+
+  const update = useCallback(async (id: string, action: 'read' | 'dismiss') => {
+    const result = await apiFetch('/matches/' + encodeURIComponent(id) + '/' + action, { method: 'POST' });
+    if (!result.success) {
+      if (action === 'dismiss') throw new Error(result.message || 'Chưa thể bỏ qua gợi ý.');
+      return;
+    }
+    setItems(previous => ({ ...previous, matches: previous.matches.map(m =>
+      m.id !== id ? m : { ...m, isRead: true, status: action === 'dismiss' ? 'DISMISSED' : m.status }) }));
+  }, []);
+  const markMatchRead = useCallback((id: string) => update(id, 'read'), [update]);
+  const dismissMatch = useCallback((id: string) => update(id, 'dismiss'), [update]);
+  return (
+    <ActivityContext.Provider value={{ ...items, currentUser: user, activityLoading, activityError,
+      refreshActivities, markMatchRead, dismissMatch }}>
+      {children}
+    </ActivityContext.Provider>
+  );
+}
+
+
+export function useActivityRefresh() {
+  const { refreshActivities } = useAppState();
+  useFocusEffect(useCallback(() => {
+    void refreshActivities();
+  }, [refreshActivities]));
 }

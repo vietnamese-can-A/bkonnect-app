@@ -1,0 +1,9 @@
+/data/
+/dist/
+.env
+.env.*
+!.env.example
+*.sqlite*
+*.db
+node_modules/
+coverage/

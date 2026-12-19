@@ -1,450 +1,326 @@
-import { router } from 'expo-router';
-import { useState } from 'react';
+import { File as ExpoFile } from 'expo-file-system';
+import type { ImagePickerAsset } from 'expo-image-picker';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
+  ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
 
 import { AppHeader } from '@/components/app-header';
-import { FormTextInput } from '@/components/form-field';
+import { FormField, FormTextInput } from '@/components/form-field';
 import { ImagePickerField } from '@/components/image-picker-field';
 import { PrimaryButton } from '@/components/primary-button';
 import { SelectField } from '@/components/select-field';
-import { radii } from '@/constants/theme';
+import { colors, radii } from '@/constants/theme';
 import { useAppState } from '@/features/app-state/app-state-context';
-import { apiFetch } from '@/services/apiService';
+import {
+  buildPostPayload, initialFields, localTimeFields, maskTimeField,
+  type MasterData, type PostFields, type PostType,
+} from '@/features/posts/post-form';
+import { apiFetch, client } from '@/services/apiService';
+import type { FoundPost, LostReport } from '@/types/domain';
 
-// BỘ MÃ MÀU CHUẨN HCMUT / BKONNECT
-const BRAND_COLORS = {
-  primary: '#003B7A',      // Xanh Navy Bách Khoa
-  primaryDark: '#002B5B',  // Xanh Navy đậm
-  primaryLight: '#EBF3FC', // Xanh nhạt nền Banner
-  textMain: '#0F172A',     // Màu chữ chính
-  textSub: '#64748B',      // Màu chữ phụ
-  bgScreen: '#F5F7FA',     // Màu nền màn hình
-  border: '#CBD5E1',       // Viền input/card
-  danger: '#DC2626',       // Màu cảnh báo/lỗi
-};
+function photoFile(asset: ImagePickerAsset) {
+  try {
+    // Expo fetch needs a readable File, not just a local URI and metadata.
+    const file = Platform.OS === 'web' ? asset.file : new ExpoFile(asset.uri);
+    if (file?.size) return file;
+  } catch {
+    // The picker cache may have been cleared before submission.
+  }
+  throw new Error('Không đọc được tệp ảnh. Hãy chọn lại ảnh từ thư viện.');
+}
 
-const categories = [
-  'Điện tử',
-  'Ví & Ba lô',
-  'Giấy tờ / Thẻ',
-  'Chìa khóa',
-  'Sách & Ghi chú',
-];
-
-const categoryCodeMap: Record<string, string> = {
-  'Điện tử': 'EQUIPMENT',
-  'Ví & Ba lô': 'WALLET_BAG',
-  'Giấy tờ / Thẻ': 'DOCUMENT',
-  'Chìa khóa': 'OTHER',
-  'Sách & Ghi chú': 'OTHER',
-};
-
-const campuses = ['Cơ sở 1 (Lý Thường Kiệt)', 'Cơ sở 2 (Dĩ An)'];
-
-const campusCodeMap: Record<string, string> = {
-  [campuses[0]]: 'LTK',
-  [campuses[1]]: 'DA',
-};
-
-const buildingsByCampus: Record<string, string[]> = {
-  [campuses[0]]: [
-    'Tòa H6 (Khoa KH&KT Máy tính)',
-    'Tòa A1',
-    'Tòa A4',
-    'Hội trường A5',
-    'Tòa B1',
-    'Tòa B4',
-    'Tòa C5',
-    'Căn tin C6',
-    'Thư viện',
-  ],
-  [campuses[1]]: ['Tòa H1', 'Tòa H2', 'Tòa H3', 'Tòa H6', 'Thư viện', 'Căn tin', 'Ký túc xá'],
-};
-
-const custodyOptions = [
-  {
-    title: 'Tôi đang tự giữ',
-    subtitle: 'Trao đổi nhận đồ trực tiếp qua trò chuyện sinh viên đã xác minh trong ứng dụng.',
-    code: 'KEEPING_BY_SELF',
-  },
-  {
-    title: 'Đã gửi tại Bàn Bảo vệ',
-    subtitle: 'Đã gửi tại phòng bảo vệ tòa nhà để sinh viên nhận lại an toàn, có giám sát.',
-    code: 'KEEPING_BY_SECURITY',
-  },
-  {
-    title: 'Đã nộp Văn phòng Đoàn - Hội',
-    subtitle: 'Văn phòng Đoàn Thanh niên / Hội Sinh viên Bách Khoa.',
-    code: 'KEEPING_BY_YOUTH_UNION',
-  },
-];
-
-const WORD_LIMIT = 250;
-
-function countWords(str: string) {
-  const trimmed = str.trim();
-  return trimmed ? trimmed.split(/\s+/).length : 0;
+function activity(kind: PostType) {
+  router.navigate({ pathname: '/(tabs)/activity', params: { mode: kind } });
 }
 
 export default function CreateScreen() {
-  const { createFoundPost } = useAppState();
-  const { width } = useWindowDimensions();
+  const { type, editId } = useLocalSearchParams<{ type?: string; editId?: string }>();
+  const kind = type === 'LOST' ? 'LOST' : 'FOUND';
+  const [attempt, setAttempt] = useState(0);
 
-  const viewportWidth = width > 0 ? width : 390;
-  const contentWidth = Math.min(viewportWidth - 32, 608);
-  const contentOffset = (viewportWidth - contentWidth) / 2;
+  // Tab screens stay mounted. Start a fresh editor when the requested record or kind changes.
+  return (
+    <Editor
+      key={[kind, editId, attempt].join(':')}
+      kind={kind}
+      editId={editId || ''}
+      retry={() => setAttempt(current => current + 1)}
+    />
+  );
+}
 
-  const [itemName, setItemName] = useState('');
-  const [category, setCategory] = useState('Điện tử');
-  const [campus, setCampus] = useState(campuses[0]);
-  const [building, setBuilding] = useState('Tòa H6 (Khoa KH&KT Máy tính)');
-  const buildingOptions = buildingsByCampus[campus] ?? [];
-  const [specificLocation, setSpecificLocation] = useState('');
-  const [custody, setCustody] = useState(custodyOptions[1].title);
-  const [description, setDescription] = useState('');
-  const [imageUri, setImageUri] = useState<string>();
-
+function Editor({ kind, editId, retry }: { kind: PostType; editId: string; retry: () => void }) {
+  const { currentUser, refreshActivities } = useAppState();
+  const lost = kind === 'LOST';
+  const collection = lost ? '/lost-posts' : '/items';
+  const endpoint = editId ? collection + '/' + encodeURIComponent(editId) : collection;
+  const [master, setMaster] = useState<MasterData>();
+  const [fields, setFields] = useState(() => initialFields());
+  const [photo, setPhoto] = useState<ImagePickerAsset>();
   const [error, setError] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const focused = useRef(false);
+  const scroll = useRef<ScrollView>(null);
 
-  const wordCount = countWords(description);
+  useFocusEffect(useCallback(() => {
+    focused.current = true;
+    return () => { focused.current = false; };
+  }, []));
 
-  const resetForm = () => {
-    setItemName('');
-    setCampus(campuses[0]);
-    setBuilding(buildingsByCampus[campuses[0]][0] || '');
-    setSpecificLocation('');
-    setCustody(custodyOptions[1].title);
-    setDescription('');
-    setImageUri(undefined);
-    setError('');
-  };
-
-  const uploadImageToServer = async (uri: string): Promise<string | null> => {
-    try {
-      const filename = uri.split('/').pop() || 'photo.jpg';
-      const match = /\.(\w+)$/.exec(filename);
-      const type = match ? `image/${match[1]}` : 'image/jpeg';
-
-      const formData = new FormData();
-      formData.append('file', {
-        uri,
-        name: filename,
-        type,
-      } as any);
-
-      // Gọi API qua apiFetch đồng bộ toàn dự án
-      const response = await apiFetch<{ imageUrl: string }>('/upload', {
-        method: 'POST',
-        body: formData,
-      });
-
-      if (response.success && response.data?.imageUrl) {
-        return response.data.imageUrl;
-      }
-      return null;
-    } catch (err) {
-      console.error('Image upload failed:', err);
-      return null;
-    }
-  };
-
-  const handleSubmit = async () => {
-    if (!imageUri) {
-      setError('Vui lòng thêm ảnh đồ vật trước khi đăng.');
-      return;
-    }
-
-    if (!itemName.trim() || !category) {
-      setError('Vui lòng điền tên đồ vật và chọn danh mục.');
-      return;
-    }
-
-    if (!campus.trim() || !building.trim() || !specificLocation.trim() || !custody.trim()) {
-      setError('Vui lòng điền đầy đủ vị trí và nơi giữ đồ hiện tại.');
-      return;
-    }
-
-    setIsLoading(true);
-    setError('');
-
-    const eventTime = new Date().toISOString();
-
-    try {
-      let uploadedServerImageUrl: string | undefined = undefined;
-
-      if (imageUri && !imageUri.startsWith('http')) {
-        const uploadedUrl = await uploadImageToServer(imageUri);
-
-        if (!uploadedUrl) {
-          setError('Tải ảnh lên máy chủ thất bại. Vui lòng kiểm tra kết nối mạng hoặc thử lại.');
-          setIsLoading(false);
-          return;
+  const userId = currentUser.id;
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      const [choices, record] = await Promise.all([
+        apiFetch<MasterData>('/master-data'),
+        editId ? apiFetch<FoundPost | LostReport>(endpoint) : undefined,
+      ]);
+      if (!active) return;
+      if (!choices.data) throw new Error(choices.message || 'Chưa tải được danh mục.');
+      if (record) {
+        const post = record.data;
+        if (!post) throw new Error(record.message || 'Không tìm thấy bài đăng.');
+        const owner = 'finderId' in post ? post.finderId : post.ownerId;
+        if (owner !== userId || !['SEARCHING', 'OPEN'].includes(post.status)) {
+          throw new Error('Bạn không thể sửa bài này.');
         }
-
-        uploadedServerImageUrl = uploadedUrl;
-      } else if (imageUri?.startsWith('http')) {
-        uploadedServerImageUrl = imageUri;
+        setFields(initialFields(post));
       }
-
-      const selectedCustody = custodyOptions.find((item) => item.title === custody);
-
-      const payload = {
-        title: itemName.trim(),
-        imageUrl: uploadedServerImageUrl || '',
-        categoryCode: categoryCodeMap[category] || 'OTHER',
-        campusCode: campusCodeMap[campus] || 'LTK',
-        buildingId: building.trim(),
-        room: specificLocation.trim(),
-        holdingStatus: selectedCustody?.code || 'KEEPING_BY_SECURITY',
-        description: description.trim(),
-        color: 'Nhiều màu',
-        foundAt: eventTime,
-      };
-
-      const response = await apiFetch('/items', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-
-      if (!response.success) {
-        setError(response.message || 'Gửi bài đăng thất bại. Vui lòng thử lại.');
-        setIsLoading(false);
-        return;
-      }
-
-      createFoundPost({
-        title: itemName.trim(),
-        category,
-        color: 'Nhiều màu',
-        campus,
-        building: building.trim(),
-        specificLocation: specificLocation.trim(),
-        foundAt: eventTime,
-        custody: custody.trim(),
-        description: description.trim(),
-        imageUri: uploadedServerImageUrl || imageUri,
-      });
-
-      resetForm();
-      router.navigate('/(tabs)');
-    } catch (err) {
-      console.error('Create item submit error:', err);
-      setError('Đã xảy ra lỗi hệ thống khi đăng bài. Vui lòng thử lại sau.');
-    } finally {
-      setIsLoading(false);
+      setMaster(choices.data);
     }
-  };
+    load().catch(reason => {
+      if (active) setError(reason instanceof Error ? reason.message : 'Không tải được bài đăng.');
+    });
+    return () => { active = false; };
+  }, [editId, endpoint, userId]);
 
+  function update(changes: Partial<PostFields>) {
+    setFields(previous => ({ ...previous, ...changes }));
+    setError('');
+  }
+
+  function cancelEdit() {
+    router.setParams({ editId: '' });
+    activity(kind);
+  }
+
+  async function submit() {
+    if (!master || submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const payload = buildPostPayload(kind, fields, master);
+      const url = photo ? await client.uploadPhoto(photoFile(photo)) : fields.imageUri;
+      if (photo) {
+        // Keep the uploaded URL for retries if the post itself fails.
+        update({ imageUri: url });
+        setPhoto(undefined);
+      }
+      const result = await apiFetch<{ id: string }>(endpoint, {
+        method: editId ? 'PATCH' : 'POST',
+        body: { ...payload, ...(lost ? { imageUri: url } : { imageUrl: url }) },
+      });
+      if (!result.data?.id) throw new Error(result.message || 'Chưa lưu được bài. Vui lòng thử lại.');
+      // A failed refresh cannot undo a saved post. Do not ask the user to submit twice.
+      setFields(initialFields());
+      scroll.current?.scrollTo({ y: 0, animated: false });
+      if (focused.current) {
+        if (editId) router.setParams({ editId: '' });
+        activity(kind);
+      }
+      void refreshActivities().catch(() => undefined);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Không lưu được bài. Hãy kiểm tra kết nối.');
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
+
+  const campus = master?.campuses.find(option => option.name === fields.campus);
+  const heading = lost ? 'Báo mất đồ' : 'Báo nhặt đồ';
   return (
     <View style={styles.screen}>
-      <AppHeader title="Báo nhặt được đồ" subtitle="BKonnect HCMUT" />
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.flex}>
-        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <View style={[styles.content, { marginLeft: contentOffset, width: contentWidth }]}>
-            
-            {/* Banner Bảo mật */}
-            <View style={styles.securityBanner}>
-              <View style={styles.securityIconBox}>
-              </View>
-              <View style={styles.securityTextWrap}>
-                <Text style={styles.securityTitle}>Giữ kín đặc điểm nhận dạng</Text>
-                <Text style={styles.securityDesc}>
-                  Không công khai mật khẩu hoặc chữ khắc riêng. Các chi tiết này dùng để xác minh chủ
-                  sở hữu.
+      <AppHeader title={editId ? 'Sửa bài đăng' : 'Đăng tin'} subtitle="BKonnect" />
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
+        <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+          {editId ? (
+            <View style={styles.row}>
+              <Text style={[styles.heading, styles.flex]}>{heading}</Text>
+              <Pressable accessibilityRole="button" disabled={busy} onPress={cancelEdit} style={styles.action}>
+                <Text style={styles.link}>Hủy chỉnh sửa</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <View style={styles.switch}>
+              {(['LOST', 'FOUND'] as const).map(value => (
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: kind === value }}
+                  disabled={busy}
+                  key={value}
+                  onPress={() => router.setParams({ type: value, editId: '' })}
+                  style={[styles.tab, kind === value && styles.selectedTab]}>
+                  <Text style={[styles.tabText, kind === value && styles.selectedLabel]}>
+                    {value === 'LOST' ? 'Báo mất đồ' : 'Báo nhặt đồ'}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+
+          {!master && !error ? <ActivityIndicator accessibilityLabel="Đang tải danh mục" color={colors.indigo} /> : null}
+          {master ? (
+            <View pointerEvents={busy ? 'none' : 'auto'} style={styles.sections}>
+              <View style={styles.info}>
+                <Text style={styles.infoTitle}>{lost ? 'Bài tìm đồ của bạn là riêng tư' : 'Đăng tin để tìm chủ đồ'}</Text>
+                <Text style={styles.infoText}>
+                  {lost
+                    ? 'Chỉ bạn xem được mô tả riêng. BKonnect gợi ý các bài nhặt tương tự trong mục Hoạt động.'
+                    : 'Mọi người dùng có thể xem bài này. Giữ lại một đặc điểm riêng để đối chiếu khi có người xin nhận.'}
                 </Text>
               </View>
-            </View>
-
-            {/* Error Banner */}
-            {Boolean(error) && (
-              <View style={styles.errorBanner}>
-                <Text style={styles.errorText}>{error}</Text>
+              <View style={styles.section}>
+                <Text style={styles.heading}>Đồ vật</Text>
+                <FormField label="Tên đồ vật" required>
+                  <FormTextInput
+                    accessibilityLabel="Tên đồ vật" editable={!busy} maxLength={100}
+                    value={fields.name} placeholder="Ví dụ, ví da màu đen"
+                    onChangeText={name => update({ name })}
+                  />
+                </FormField>
+                <FormField label="Danh mục" required>
+                  <View style={styles.chips}>
+                    {master.categories.map(({ name, code }) => (
+                      <Pressable
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: fields.category === name }}
+                        key={code}
+                        onPress={() => update({ category: name })}
+                        style={[styles.chip, fields.category === name && styles.chipSelected]}>
+                        <Text style={fields.category === name ? styles.link : styles.chipText}>{name}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </FormField>
+                <FormField label="Màu sắc">
+                  <FormTextInput
+                    accessibilityLabel="Màu sắc" editable={!busy} maxLength={50}
+                    placeholder="Ví dụ, đen" value={fields.color}
+                    onChangeText={color => update({ color })}
+                  />
+                </FormField>
               </View>
-            )}
 
-            {/* 1. Ảnh đồ vật */}
-            <View style={styles.fieldBlock}>
-              <Text style={styles.fieldLabel}>
-                Ảnh đồ vật <Text style={styles.asterisk}>*</Text>
-              </Text>
-              <ImagePickerField imageUri={imageUri} onChange={setImageUri} />
-              {!imageUri && (
-                <Text style={styles.imageWarning}>Vui lòng thêm ảnh đồ vật trước khi đăng.</Text>
-              )}
-            </View>
+              <View style={styles.section}>
+                <Text style={styles.heading}>{lost ? 'Lần cuối thấy đồ' : 'Nơi nhặt được đồ'}</Text>
+                <FormField label="Cơ sở" required>
+                  <SelectField
+                    title="Chọn cơ sở" placeholder="Chọn cơ sở" value={fields.campus}
+                    options={master.campuses.map(option => option.name)}
+                    onChange={name => {
+                      if (name !== fields.campus) update({ campus: name, building: '' });
+                    }}
+                  />
+                </FormField>
+                {campus ? (
+                  <FormField label="Tòa nhà hoặc khu vực" required>
+                    <SelectField
+                      title="Chọn tòa nhà" placeholder="Chọn tòa nhà" value={fields.building}
+                      options={campus.buildings.map(option => option.name)}
+                      onChange={building => update({ building })}
+                    />
+                  </FormField>
+                ) : null}
+                <FormField label={lost ? 'Vị trí khác có thể đã mất' : 'Phòng hoặc vị trí cụ thể'} required={!lost}>
+                  <FormTextInput
+                    accessibilityLabel={lost ? 'Vị trí khác có thể đã mất' : 'Phòng hoặc vị trí cụ thể'}
+                    editable={!busy} maxLength={300} value={fields.room}
+                    placeholder={lost ? 'Tòa H2, thư viện, căn tin' : 'Phòng 302, bàn cạnh cửa sổ'}
+                    onChangeText={room => update({ room })}
+                  />
+                </FormField>
+                <View style={styles.row}>
+                  <View style={styles.flex}>
+                    <FormField label="Ngày" required>
+                      <FormTextInput
+                        accessibilityLabel="Ngày" editable={!busy} value={fields.day}
+                        inputMode="numeric" maxLength={10} placeholder="DD/MM/YYYY"
+                        onChangeText={value => update({ day: maskTimeField(value, true) })}
+                      />
+                    </FormField>
+                  </View>
+                  <View style={styles.flex}>
+                    <FormField label="Giờ" required>
+                      <FormTextInput
+                        accessibilityLabel="Giờ" editable={!busy} value={fields.time}
+                        inputMode="numeric" maxLength={5} placeholder="HH:mm"
+                        onChangeText={value => update({ time: maskTimeField(value, false) })}
+                      />
+                    </FormField>
+                  </View>
+                </View>
+                <View style={styles.row}>
+                  <Text style={[styles.hint, styles.flex]}>Ngày/tháng/năm và giờ địa phương (24 giờ).</Text>
+                  <Pressable accessibilityRole="button" onPress={() => update(localTimeFields(new Date()))} style={styles.action}>
+                    <Text style={styles.link}>Dùng giờ hiện tại</Text>
+                  </Pressable>
+                </View>
+              </View>
 
-            {/* 2. Tên đồ vật */}
-            <View style={styles.fieldBlock}>
-              <Text style={styles.fieldLabel}>
-                Tên đồ vật <Text style={styles.asterisk}>*</Text>
-              </Text>
-              <FormTextInput
-                editable={!isLoading}
-                maxLength={80}
-                onChangeText={setItemName}
-                placeholder="VD: Ví da màu đen"
-                value={itemName}
-              />
-            </View>
-
-            {/* 3. Danh mục */}
-            <View style={styles.fieldBlock}>
-              <Text style={styles.fieldLabel}>
-                Danh mục <Text style={styles.asterisk}>*</Text>
-              </Text>
-              <View style={styles.categoryChipWrap}>
-                {categories.map((item) => {
-                  const active = category === item;
-                  return (
-                    <Pressable
-                      disabled={isLoading}
-                      key={item}
-                      onPress={() => setCategory(item)}
-                      style={[
-                        styles.categoryChip,
-                        active && styles.categoryChipActive,
-                      ]}>
-                      <Text
-                        style={[
-                          styles.categoryChipText,
-                          active && styles.categoryChipTextActive,
-                        ]}>
-                        {item}
-                      </Text>
+              <View style={styles.section}>
+                {!lost ? (
+                  <FormField label="Nơi giữ đồ hiện tại" required>
+                    <SelectField
+                      title="Nơi giữ đồ hiện tại" placeholder="Chọn nơi giữ đồ" value={fields.custody}
+                      options={master.holdingStatuses.map(option => option.name)}
+                      onChange={custody => update({ custody })}
+                    />
+                  </FormField>
+                ) : null}
+                <FormField label={lost ? 'Mô tả riêng' : 'Mô tả công khai'}>
+                  <FormTextInput
+                    accessibilityLabel={lost ? 'Mô tả riêng' : 'Mô tả công khai'}
+                    editable={!busy} value={fields.description} maxLength={1000} multiline
+                    placeholder={lost ? 'Ghi chú đặc điểm để bạn đối chiếu về sau' : 'Mô tả ngắn, không tiết lộ dấu hiệu riêng'}
+                    onChangeText={description => update({ description })}
+                  />
+                </FormField>
+                <FormField label="Ảnh minh họa (tùy chọn)">
+                  <Text style={styles.hint}>
+                    Ai có đường dẫn cũng có thể xem ảnh. Hãy che thông tin cá nhân và không đăng bằng chứng riêng.
+                  </Text>
+                  <ImagePickerField
+                    imageUri={fields.imageUri}
+                    onChange={(imageUri, asset) => {
+                      setPhoto(asset);
+                      update({ imageUri });
+                    }}
+                  />
+                  {fields.imageUri ? (
+                    <Pressable accessibilityRole="button" onPress={() => {
+                      setPhoto(undefined);
+                      update({ imageUri: '' });
+                    }} style={styles.action}>
+                      <Text style={styles.link}>Gỡ ảnh khỏi bài</Text>
                     </Pressable>
-                  );
-                })}
+                  ) : null}
+                </FormField>
               </View>
             </View>
-
-            {/* 4. Vị trí nhặt được đồ */}
-            <View style={styles.sectionBlock}>
-              <Text style={styles.sectionTitle}>
-                Vị trí nhặt được đồ <Text style={styles.asterisk}>*</Text>
-              </Text>
-
-              <View style={styles.subField}>
-                <Text style={styles.subLabel}>Vị trí cơ sở</Text>
-                <SelectField
-                  onChange={(selected) => {
-                    setCampus(selected);
-                    setBuilding(buildingsByCampus[selected]?.[0] || '');
-                  }}
-                  options={campuses}
-                  placeholder="Chọn cơ sở"
-                  title="Chọn cơ sở"
-                  value={campus}
-                />
-              </View>
-
-              <View style={styles.subField}>
-                <Text style={styles.subLabel}>Tòa nhà</Text>
-                <SelectField
-                  onChange={setBuilding}
-                  options={buildingOptions}
-                  placeholder="Chọn tòa nhà"
-                  title="Chọn tòa nhà"
-                  value={building}
-                />
-              </View>
-
-              <View style={styles.subField}>
-                <Text style={styles.subLabel}>Phòng / Khu vực cụ thể</Text>
-                <FormTextInput
-                  editable={!isLoading}
-                  onChangeText={setSpecificLocation}
-                  placeholder="VD: Bàn phòng 302, gần cửa sổ"
-                  value={specificLocation}
-                />
-              </View>
-            </View>
-
-            {/* 5. Nơi giữ đồ hiện tại */}
-            <View style={styles.sectionBlock}>
-              <Text style={styles.sectionTitle}>
-                Nơi giữ đồ hiện tại <Text style={styles.asterisk}>*</Text>
-              </Text>
-
-              <View style={styles.custodyList}>
-                {custodyOptions.map((item) => {
-                  const active = custody === item.title;
-                  return (
-                    <Pressable
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected: active }}
-                      disabled={isLoading}
-                      key={item.title}
-                      onPress={() => setCustody(item.title)}
-                      style={[
-                        styles.custodyCard,
-                        active && styles.custodyCardActive,
-                      ]}>
-                      <View style={[styles.radioDot, active && styles.radioDotActive]}>
-                        {active && <View style={styles.radioDotInner} />}
-                      </View>
-                      <View style={styles.custodyTextWrap}>
-                        <Text style={[styles.custodyTitle, active && styles.custodyTitleActive]}>
-                          {item.title}
-                        </Text>
-                        <Text style={styles.custodySubtitle}>{item.subtitle}</Text>
-                      </View>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-
-            {/* 6. Mô tả (không bắt buộc) */}
-            <View style={styles.fieldBlock}>
-              <View style={styles.labelHeaderRow}>
-                <Text style={styles.fieldLabel}>Mô tả (không bắt buộc)</Text>
-                <Text style={styles.wordCounter}>
-                  {wordCount} / {WORD_LIMIT} từ
-                </Text>
-              </View>
-              <FormTextInput
-                editable={!isLoading}
-                maxLength={1000}
-                multiline
-                numberOfLines={3}
-                onChangeText={setDescription}
-                placeholder="Nhập mô tả đặc điểm nhận dạng chung (không tiết lộ chi tiết bí mật)..."
-                value={description}
-              />
-            </View>
-
-            {/* Nút gửi form */}
-            <View style={styles.submitSection}>
-              <PrimaryButton
-                disabled={isLoading}
-                icon={
-                  isLoading ? (
-                    <ActivityIndicator color="#FFFFFF" size="small" />
-                  ) : null
-                }
-                label={isLoading ? 'Đang xử lý...' : 'Đăng bài nhặt đồ'}
-                onPress={handleSubmit}
-                style={styles.submitBtn}
-              />
-              <Text style={styles.honorNotice}>
-                Khi đăng bài, bạn đồng ý với Quy tắc Danh dự Sinh viên HCMUT
-              </Text>
-            </View>
-
-          </View>
+          ) : null}
+          {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+          {master ? (
+            <PrimaryButton
+              label={busy ? 'Đang lưu…' : editId ? 'Lưu thay đổi' : lost ? 'Đăng bài báo mất' : 'Đăng bài nhặt đồ'}
+              disabled={busy} onPress={submit} style={styles.submit}
+              icon={busy ? <ActivityIndicator color={colors.white} /> : null}
+            />
+          ) : error ? <PrimaryButton label="Thử lại" onPress={retry} /> : null}
         </ScrollView>
       </KeyboardAvoidingView>
     </View>
@@ -453,195 +329,33 @@ export default function CreateScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  screen: { backgroundColor: BRAND_COLORS.bgScreen, flex: 1 },
-  content: {
-    gap: 18,
-    marginTop: 12,
-    marginBottom: 32,
+  screen: { flex: 1, backgroundColor: colors.backgroundCool },
+  content: { width: '100%', maxWidth: 640, alignSelf: 'center', padding: 16, gap: 14, paddingBottom: 40 },
+  sections: { gap: 14 },
+  section: {
+    gap: 14, padding: 16, borderWidth: 1, borderColor: colors.border, borderRadius: radii.large,
+    backgroundColor: colors.card,
   },
-  securityBanner: {
-    backgroundColor: BRAND_COLORS.primaryLight,
-    borderRadius: 12,
-    padding: 14,
-    flexDirection: 'row',
-    gap: 12,
-    alignItems: 'flex-start',
+  row: { alignItems: 'center', flexDirection: 'row', gap: 10 },
+  switch: { flexDirection: 'row', gap: 4, borderRadius: 13, padding: 4, backgroundColor: colors.indigoSoft },
+  tab: { alignItems: 'center', borderRadius: 10, flex: 1, justifyContent: 'center', minHeight: 44 },
+  selectedTab: { backgroundColor: colors.indigo },
+  tabText: { color: colors.indigo, fontWeight: '700', fontSize: 14 },
+  selectedLabel: { color: colors.white },
+  info: { backgroundColor: colors.blueSoft, borderRadius: 12, padding: 14, gap: 5 },
+  infoTitle: { fontWeight: '800', fontSize: 14, color: colors.blueDark },
+  infoText: { fontSize: 13, lineHeight: 19, color: colors.text },
+  heading: { fontSize: 17, fontWeight: '800', color: colors.text },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: {
+    backgroundColor: colors.backgroundCool, borderColor: colors.borderStrong, borderWidth: 1,
+    borderRadius: radii.pill, justifyContent: 'center', minHeight: 42, paddingHorizontal: 12,
   },
-  securityIconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: BRAND_COLORS.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 2,
-  },
-  securityIconInner: {
-    width: 14,
-    height: 14,
-    borderRadius: 3,
-    backgroundColor: '#FFFFFF',
-  },
-  securityTextWrap: {
-    flex: 1,
-    gap: 2,
-  },
-  securityTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: BRAND_COLORS.primary,
-  },
-  securityDesc: {
-    fontSize: 12,
-    color: BRAND_COLORS.textSub,
-    lineHeight: 17,
-  },
-  errorBanner: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FECDD3',
-    borderRadius: 8,
-    borderWidth: 1,
-    padding: 12,
-  },
-  errorText: {
-    color: BRAND_COLORS.danger,
-    fontSize: 12,
-    fontWeight: '700',
-    lineHeight: 18,
-  },
-  fieldBlock: {
-    gap: 6,
-  },
-  fieldLabel: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: BRAND_COLORS.textMain,
-  },
-  asterisk: {
-    color: BRAND_COLORS.danger,
-  },
-  imageWarning: {
-    color: BRAND_COLORS.danger,
-    fontSize: 12,
-    fontWeight: '600',
-    marginTop: 4,
-  },
-  categoryChipWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  categoryChip: {
-    backgroundColor: '#FFFFFF',
-    borderColor: BRAND_COLORS.border,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-  },
-  categoryChipActive: {
-    backgroundColor: BRAND_COLORS.primary,
-    borderColor: BRAND_COLORS.primary,
-  },
-  categoryChipText: {
-    color: '#334155',
-    fontSize: 12.5,
-    fontWeight: '600',
-  },
-  categoryChipTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  sectionBlock: {
-    gap: 10,
-  },
-  sectionTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: BRAND_COLORS.textMain,
-  },
-  subField: {
-    gap: 4,
-  },
-  subLabel: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: BRAND_COLORS.textSub,
-  },
-  custodyList: {
-    gap: 8,
-  },
-  custodyCard: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E2E8F0',
-    borderRadius: 10,
-    borderWidth: 1,
-    flexDirection: 'row',
-    padding: 12,
-    gap: 12,
-    alignItems: 'flex-start',
-  },
-  custodyCardActive: {
-    borderColor: BRAND_COLORS.primary,
-    backgroundColor: BRAND_COLORS.primaryLight,
-  },
-  radioDot: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderWidth: 1.5,
-    borderColor: '#94A3B8',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 2,
-  },
-  radioDotActive: {
-    borderColor: BRAND_COLORS.primary,
-  },
-  radioDotInner: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: BRAND_COLORS.primary,
-  },
-  custodyTextWrap: {
-    flex: 1,
-    gap: 2,
-  },
-  custodyTitle: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: '#1E293B',
-  },
-  custodyTitleActive: {
-    color: BRAND_COLORS.primary,
-  },
-  custodySubtitle: {
-    fontSize: 11.5,
-    color: BRAND_COLORS.textSub,
-    lineHeight: 16,
-  },
-  labelHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  wordCounter: {
-    fontSize: 11.5,
-    color: '#94A3B8',
-  },
-  submitSection: {
-    gap: 8,
-    marginTop: 10,
-  },
-  submitBtn: {
-    backgroundColor: BRAND_COLORS.primary,
-    borderRadius: 8,
-    height: 46,
-  },
-  honorNotice: {
-    fontSize: 11,
-    color: BRAND_COLORS.textSub,
-    textAlign: 'center',
-  },
+  chipSelected: { borderColor: colors.indigo, backgroundColor: colors.indigoTint },
+  chipText: { color: colors.text, fontSize: 13 },
+  link: { color: colors.indigo, fontWeight: '700', fontSize: 13 },
+  action: { minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4 },
+  hint: { fontSize: 12, lineHeight: 18, color: colors.textMuted },
+  submit: { backgroundColor: colors.indigo, borderRadius: 12 },
+  error: { backgroundColor: colors.dangerSoft, color: colors.danger, padding: 12, borderRadius: 10, fontSize: 14 },
 });

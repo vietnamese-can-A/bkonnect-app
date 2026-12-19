@@ -28,10 +28,12 @@ export function FoundBadge() {
 }
 
 export function FoundPostStatusBadge({ status }: { status: FoundPostStatus }) {
+  if (status === 'CLOSED') return <Badge label="ĐÃ ĐÓNG" tone="gray" />;
   return <Badge label={status === 'OPEN' ? 'ĐANG GIỮ' : 'ĐÃ TRẢ'} tone={status === 'OPEN' ? 'green' : 'gray'} />;
 }
 
 export function LostReportStatusBadge({ status }: { status: LostReportStatus }) {
+  if (status === 'CLOSED') return <Badge label="ĐÃ ĐÓNG" tone="gray" />;
   return <Badge label={status === 'SEARCHING' ? 'ĐANG TÌM' : 'ĐÃ TÌM LẠI'} tone={status === 'SEARCHING' ? 'amber' : 'green'} />;
 }
 

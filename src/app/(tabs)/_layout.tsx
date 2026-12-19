@@ -35,7 +35,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="activity"
         options={{
-          title: 'Thông báo',
+          title: 'Hoạt động',
           tabBarIcon: ({ color }) => <TabIcon glyph="▤" color={color} />,
         }}
       />
