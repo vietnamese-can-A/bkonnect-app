@@ -1,6 +1,6 @@
 # BKonnect · Tìm và trả đồ ở Bách Khoa
 
-Ứng dụng Expo SDK 57 và API Node.js 24.11+ / Express / SQLite trong cùng bản clone. Mọi dữ liệu tài khoản, bài đăng và yêu cầu nhận đồ đi qua API. Không dùng tài khoản mẫu cũ, CAS hoặc mật khẩu của trường.
+Ứng dụng Expo SDK 57 và API Node.js 24.11+ / Express / PostgreSQL trong cùng bản clone. Trước khi chạy API, [tạo database và đặt `DATABASE_URL`](backend/db/README.md). Mọi dữ liệu tài khoản, bài đăng và yêu cầu nhận đồ đi qua API. Không dùng tài khoản mẫu cũ, CAS hoặc mật khẩu của trường.
 
 ## Chạy ngay trên Windows
 

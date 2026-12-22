@@ -1,6 +1,5 @@
-const { randomUUID } = require('node:crypto');
-const { transaction } = require('./db');
-const { fields, requireThat, text } = require('./validation');
+const { transaction } = require('./transaction');
+const { fields, requireThat, text, isId } = require('./validation');
 
 const categories = [
   { code: 'WALLET_BAG', name: 'Ví & Ba lô', icon: 'briefcase', aliases: ['Ví', 'Ví da', 'Ba lô'] },
@@ -10,14 +9,18 @@ const categories = [
   { code: 'BOOK', name: 'Sách vở & Dụng cụ', icon: 'book', aliases: ['Sách & Ghi chú', 'Sách vở'] },
   { code: 'OTHER', name: 'Khác', icon: 'box', aliases: [] },
 ];
+// Codes and building IDs must exist in the tables filled by db/migrations.
 const campuses = [
   { code: 'LTK', name: 'Cơ sở 1 (Lý Thường Kiệt)', aliases: ['Cơ sở 1', 'Lý Thường Kiệt'],
     buildings: { a1: 'Tòa A1', a4: 'Tòa A4', a5: 'Hội trường A5', b1: 'Tòa B1', b4: 'Tòa B4',
       c5: 'Tòa C5', c6: 'Căn tin C6', h6: 'Tòa H6', lib: 'Thư viện' } },
   { code: 'DA', name: 'Cơ sở 2 (Dĩ An)', aliases: ['Cơ sở 2', 'Dĩ An'],
     buildings: { h1: 'Tòa H1', h2: 'Tòa H2', h3: 'Tòa H3', h6: 'Tòa H6', lib: 'Thư viện',
-      canteen: 'Căn tin', dorm: 'Ký túc xá' } },
+      canteen: 'Căn tin', dorm: 'Ký túc xá' },
+    // Names that LTK also uses, or that 002_master_data.sql prefixes with the campus.
+    ids: { h6: 'bld_da_h6', lib: 'bld_da_lib', canteen: 'bld_da_canteen', dorm: 'bld_da_dorm' } },
 ];
+const idOf = (site, key) => site.ids?.[key] ?? 'bld_' + key;
 const custody = {
   KEEPING_BY_SELF: 'Tôi đang tự giữ',
   KEEPING_BY_SECURITY: 'Đã gửi tại Bàn Bảo vệ',
@@ -25,8 +28,8 @@ const custody = {
 };
 const master = {
   categories: categories.map(({ code, name, icon }) => ({ code, name, icon })),
-  campuses: campuses.map(({ code, name, buildings }) => ({ code, name,
-    buildings: Object.entries(buildings).map(([key, label]) => ({ id: 'bld_' + key, name: label })),
+  campuses: campuses.map(site => ({ code: site.code, name: site.name,
+    buildings: Object.entries(site.buildings).map(([key, label]) => ({ id: idOf(site, key), name: label })),
   })),
   holdingStatuses: Object.entries(custody).map(([code, name]) => ({ code, name })),
 };
@@ -43,16 +46,17 @@ function lookup(options, value) {
 function categoryCodeFor(value) {
   return typeof value === 'string' ? lookup(categories, value)?.code : undefined;
 }
+function listedBuildings(sites, value) {
+  const wanted = normalize(value);
+  const key = wanted.replace(/^bld /, '');
+  return sites.flatMap(site => Object.entries(site.buildings)
+    .filter(([id, name]) => key === id || wanted === normalize(idOf(site, id)) || key === normalize(name) ||
+      key.startsWith(normalize(name) + ' khoa '))
+    .map(([id, building]) => ({ buildingId: idOf(site, id), building })));
+}
 function buildingFor(campus, value) {
-  const key = normalize(value).replace(/^bld /, '');
-  const list = campus ? [campus] : campuses;
-  for (const site of list) {
-    for (const [id, name] of Object.entries(site.buildings)) {
-      if (key === id || key === normalize(name) || key.startsWith(normalize(name) + ' khoa ')) {
-        return { buildingId: 'bld_' + id, building: name };
-      }
-    }
-  }
+  const [listed] = listedBuildings([campus], value);
+  if (listed) return listed;
   // A building not yet listed can be specified by a human-readable name.
   requireThat(!/^bld_/i.test(value), 400, 'Mã tòa nhà không thuộc cơ sở.');
   return { buildingId: value, building: value };
@@ -86,32 +90,50 @@ function validate(input, previous = {}) {
   requireThat(Number.isFinite(Date.parse(foundAt)), 400, 'Thời điểm nhặt không hợp lệ.');
   const color = (input.color ?? previous.color ?? '').trim();
   const description = (input.description ?? previous.description ?? '').trim();
-  const result = { title, color, description, foundAt, category: category.name, categoryCode: category.code,
-    campus: campus.name, campusCode: campus.code, ...building, room, specificLocation: room, holdingStatus,
-    holdingStatusText: custody[holdingStatus], custody: custody[holdingStatus], imageUrl, imageUri: imageUrl };
+  const listed = building.buildingId.startsWith('bld_');
+  const result = {
+    title, color, description, room,
+    category_code: category.code,
+    campus_code: campus.code,
+    building_id: listed ? building.buildingId : null,
+    building_name: listed ? null : building.building,
+    found_at: new Date(foundAt).toISOString(),
+    image_url: imageUrl || null,
+    holding_status: holdingStatus,
+  };
   // Normalize on each write so searches do not have to load the entire feed into JS.
-  result.searchText = normalize([title, description, building.building, room, color, category.name].join(' '));
+  result.search_text = normalize([title, description, building.building, room, color, category.name].join(' '));
   return result;
 }
 
-function toItem({ payload, ...row }) {
-  const data = JSON.parse(payload);
-  delete data.searchText;
-  return { ...data, ...row, itemId: row.id };
+function toItem(row) {
+  const category = categories.find(option => option.code === row.category_code);
+  const campus = campuses.find(option => option.code === row.campus_code);
+  const building = row.building_name ?? listedBuildings([campus], row.building_id)[0]?.building ?? row.building_id;
+  const imageUrl = row.image_url ?? '';
+  const holdingStatusText = custody[row.holding_status];
+  return {
+    id: row.id, itemId: row.id, finderId: row.finder_id, status: row.status, createdAt: row.created_at.toISOString(),
+    title: row.title, color: row.color, description: row.description, foundAt: row.found_at.toISOString(),
+    category: category.name, categoryCode: category.code, campus: campus.name, campusCode: campus.code,
+    buildingId: row.building_id ?? building, building, room: row.room, specificLocation: row.room,
+    holdingStatus: row.holding_status, holdingStatusText, custody: holdingStatusText, imageUrl, imageUri: imageUrl,
+  };
 }
-function listFound(db, finderId) {
-  return db.prepare("SELECT * FROM items WHERE finderId=? AND status!='DELETED' ORDER BY createdAt DESC, rowid DESC")
-    .all(finderId).map(toItem);
+async function listFound(db, finderId) {
+  const { rows } = await db.query(`SELECT * FROM found_posts WHERE finder_id = $1 AND status <> 'DELETED'
+    ORDER BY created_at DESC, id`, [finderId]);
+  return rows.map(toItem);
 }
 // An accepted claim reserves the item until both parties confirm or either party reopens.
-const available = `status='OPEN' AND NOT EXISTS (
-  SELECT 1 FROM claims WHERE foundPostId=items.id AND status='ACCEPTED'
+const available = `status = 'OPEN' AND NOT EXISTS (
+  SELECT 1 FROM claims WHERE found_post_id = found_posts.id AND status = 'ACCEPTED'
 )`;
-function listOpen(db) {
-  return db.prepare('SELECT * FROM items WHERE ' + available + ' ORDER BY createdAt DESC, rowid DESC')
-    .all().map(toItem);
+async function listOpen(db) {
+  const { rows } = await db.query('SELECT * FROM found_posts WHERE ' + available + ' ORDER BY created_at DESC, id');
+  return rows.map(toItem);
 }
-function feed(db, query) {
+async function feed(db, query) {
   function filter(key) {
     const value = query[key];
     if (value === undefined || value === '') return '';
@@ -128,80 +150,82 @@ function feed(db, query) {
   const site = campus ? lookup(campuses, campus) : null;
   const where = [available];
   const args = [];
+  const param = value => '$' + args.push(value);
   if (campus) {
     requireThat(site, 400, 'Cơ sở không hợp lệ.');
-    where.push("json_extract(payload, '$.campusCode') = ?");
-    args.push(site.code);
+    where.push('campus_code = ' + param(site.code));
   }
   if (category) {
     const code = categoryCodeFor(category);
     requireThat(code, 400, 'Danh mục không hợp lệ.');
-    where.push("json_extract(payload, '$.categoryCode') = ?");
-    args.push(code);
+    where.push('category_code = ' + param(code));
   }
   if (building) {
-    where.push("json_extract(payload, '$.buildingId') = ?");
-    args.push(buildingFor(site, building).buildingId);
+    const listed = listedBuildings(site ? [site] : campuses, building).map(row => row.buildingId);
+    requireThat(listed.length || !/^bld_/i.test(building), 400, 'Mã tòa nhà không thuộc cơ sở.');
+    where.push(listed.length ? 'building_id = ANY(' + param(listed) + ')' : 'building_name = ' + param(building));
   }
-  if (search) {
-    where.push("instr(json_extract(payload, '$.searchText'), ?) > 0");
-    args.push(search);
-  }
-  const from = ' FROM items WHERE ' + where.join(' AND ');
-  const totalItems = db.prepare('SELECT count(*) AS total' + from).get(...args).total;
+  if (search) where.push('strpos(search_text, ' + param(search) + ') > 0');
+  const from = ' FROM found_posts WHERE ' + where.join(' AND ');
+  const { rows: [{ total: totalItems }] } = await db.query('SELECT count(*)::int AS total' + from, args);
   const currentPage = Number(page);
   const totalPages = Math.ceil(totalItems / Number(limit));
-  const order = query.sort === 'oldest' ? 'createdAt ASC, rowid ASC' : 'createdAt DESC, rowid DESC';
-  const items = db.prepare('SELECT *' + from + ' ORDER BY ' + order + ' LIMIT ? OFFSET ?')
-    .all(...args, Number(limit), (currentPage - 1) * Number(limit)).map(toItem);
+  const order = query.sort === 'oldest' ? 'created_at ASC, id' : 'created_at DESC, id';
+  const { rows } = await db.query('SELECT *' + from + ' ORDER BY ' + order + ' LIMIT ' + param(Number(limit)) +
+    ' OFFSET ' + param((currentPage - 1) * Number(limit)), args);
+  const items = rows.map(toItem);
   return { items, pagination: { currentPage, totalPages, totalItems, hasNextPage: currentPage < totalPages } };
 }
 
 function installItems(api, db) {
-  function get(id) {
-    const row = db.prepare("SELECT * FROM items WHERE id=? AND status!='DELETED'").get(id);
+  async function get(client, id, lock = '') {
+    const { rows: [row] } = isId(id)
+      ? await client.query("SELECT * FROM found_posts WHERE id = $1 AND status <> 'DELETED'" + lock, [id])
+      : { rows: [] };
     requireThat(row, 404, 'Không tìm thấy bài nhặt.');
     return toItem(row);
   }
   function mutate(req, action) {
-    return transaction(db, () => {
-      const item = get(req.params.id);
+    return transaction(db, async client => {
+      const item = await get(client, req.params.id, ' FOR UPDATE');
       requireThat(item.finderId === req.user.id, 403, 'Chỉ người nhặt được sửa bài.');
-      const held = db.prepare("SELECT 1 FROM claims WHERE foundPostId=? AND status='ACCEPTED'").get(item.id);
-      requireThat(item.status === 'OPEN' && !held, 409, 'Bài đang bàn giao hoặc đã đóng.');
+      const held = await client.query("SELECT 1 FROM claims WHERE found_post_id = $1 AND status = 'ACCEPTED'", [item.id]);
+      requireThat(item.status === 'OPEN' && !held.rowCount, 409, 'Bài đang bàn giao hoặc đã đóng.');
       if (action === 'edit') {
-        const payload = validate(req.body, item);
-        db.prepare('UPDATE items SET payload=? WHERE id=?').run(JSON.stringify(payload), item.id);
+        const entries = Object.entries(validate(req.body, item));
+        const set = entries.map(([column], i) => column + ' = $' + (i + 2)).join(', ');
+        await client.query('UPDATE found_posts SET ' + set + ' WHERE id = $1',
+          [item.id, ...entries.map(([, value]) => value)]);
       } else {
-        db.prepare("UPDATE claims SET status='REJECTED' WHERE foundPostId=? AND status='PENDING'").run(item.id);
-        db.prepare('UPDATE items SET status=? WHERE id=?').run(action, item.id);
+        await client.query(`UPDATE claims SET status = 'REJECTED'
+          WHERE found_post_id = $1 AND status = 'PENDING'`, [item.id]);
+        await client.query('UPDATE found_posts SET status = $1 WHERE id = $2', [action, item.id]);
       }
-      if (action !== 'DELETED') return get(item.id);
+      if (action !== 'DELETED') return get(client, item.id);
     });
   }
   const ok = (res, data, status = 200) => res.status(status).json({ success: true, data });
   api.get('/master-data', (req, res) => ok(res, master));
-  api.get('/items/feed', (req, res) => ok(res, feed(db, req.query)));
-  api.get('/items/:id', (req, res) => {
-    const item = get(req.params.id);
-    const finder = db.prepare('SELECT fullName, studentId FROM users WHERE id=?').get(item.finderId);
-    item.finder = { userId: item.finderId, fullName: finder.fullName,
-      maskedStudentId: finder.studentId.slice(0, 3) + '****' };
+  api.get('/items/feed', async (req, res) => ok(res, await feed(db, req.query)));
+  api.get('/items/:id', async (req, res) => {
+    const item = await get(db, req.params.id);
+    const { rows: [finder] } = await db.query('SELECT full_name, student_id FROM users WHERE id = $1', [item.finderId]);
+    item.finder = { userId: item.finderId, fullName: finder.full_name,
+      maskedStudentId: finder.student_id.slice(0, 3) + '****' };
     ok(res, item);
   });
-  api.post('/items', (req, res) => {
-    const id = randomUUID();
-    const payload = validate(req.body);
-    db.prepare("INSERT INTO items (id, finderId, status, createdAt, payload) VALUES (?, ?, 'OPEN', ?, ?)")
-      .run(id, req.user.id, new Date().toISOString(), JSON.stringify(payload));
-    ok(res, get(id), 201);
+  api.post('/items', async (req, res) => {
+    const entries = Object.entries({ finder_id: req.user.id, ...validate(req.body) });
+    const { rows: [row] } = await db.query('INSERT INTO found_posts (' + entries.map(([column]) => column).join(', ') +
+      ') VALUES (' + entries.map((_, i) => '$' + (i + 1)).join(', ') + ') RETURNING *', entries.map(([, value]) => value));
+    ok(res, toItem(row), 201);
   });
-  api.patch('/items/:id', (req, res) => ok(res, mutate(req, 'edit')));
-  api.post('/items/:id/close', (req, res) => ok(res, mutate(req, 'CLOSED')));
-  api.delete('/items/:id', (req, res) => {
-    mutate(req, 'DELETED');
+  api.patch('/items/:id', async (req, res) => ok(res, await mutate(req, 'edit')));
+  api.post('/items/:id/close', async (req, res) => ok(res, await mutate(req, 'CLOSED')));
+  api.delete('/items/:id', async (req, res) => {
+    await mutate(req, 'DELETED');
     res.sendStatus(204);
   });
 }
 
-module.exports = { installItems, listFound, listOpen, categoryCodeFor, toItem };
+module.exports = { installItems, listFound, listOpen, toItem, categoryCodeFor, lookup, categories, campuses, master };

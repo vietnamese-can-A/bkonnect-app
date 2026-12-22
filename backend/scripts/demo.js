@@ -1,11 +1,11 @@
-// Run the built API over loopback. No real accounts, external services or persistent writes.
+// Run the built API over loopback. Data goes to a temporary PostgreSQL schema that is dropped at the end.
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { createApp } = require('../dist/app');
-const { openDatabase } = require('../dist/db');
+const { temporaryDatabase } = require('./temporary-database');
 
 async function walkthrough(base) {
   async function request(path, token, body) {
@@ -58,14 +58,14 @@ async function main() {
   const dataDir = mkdtempSync(join(tmpdir(), 'bkonnect-demo-'));
   let db, server;
   try {
-    db = openDatabase(':memory:');
-    const app = createApp(db, { dataDir, publicBaseUrl: 'http://127.0.0.1' });
+    db = await temporaryDatabase();
+    const app = createApp(db.pool, { dataDir, publicBaseUrl: 'http://127.0.0.1' });
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     await walkthrough('http://127.0.0.1:' + server.address().port + '/api/v1');
   } finally {
     if (server?.listening) await new Promise(resolve => server.close(resolve));
-    db?.close();
+    await db?.drop();
     rmSync(dataDir, { recursive: true, force: true });
   }
 }

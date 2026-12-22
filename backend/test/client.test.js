@@ -1,7 +1,7 @@
 const { Buffer } = require('node:buffer');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { fixture } = require('./helpers');
+const { fixture, expire } = require('./helpers');
 const { createClient } = require('../../src/services/client.ts');
 
 const input = { fullName: 'An Test', email: 'antest@hcmut.edu.vn', studentId: '1234567', password: 'password-for-test' };
@@ -32,13 +32,13 @@ test('mobile client verifies, restores, rotates once for parallel requests, logs
   assert.ok(saved.refreshToken);
   const reopened = createClient(f.base, storage);
   assert.equal((await reopened.restore()).id, user.id);
-  f.db.exec('UPDATE sessions SET accessUntil = 0');
+  await expire(f.db, 'ACCESS');
   const replies = await Promise.all(['/items/feed', '/user/activities', '/master-data'].map(path => reopened.apiFetch(path)));
   assert.ok(replies.every(r => r.success));
   assert.notEqual((await storage.load()).refreshToken, saved.refreshToken);
   await reopened.logout();
   assert.equal(await storage.load(), null);
-  assert.equal(f.db.prepare('SELECT count(*) n FROM sessions').get().n, 0);
+  assert.equal((await f.db.query('SELECT 1 FROM auth_tokens')).rowCount, 0);
   await client.authenticate('login', login, true);
   await reopened.code('forgot-password', { email: input.email });
   const password = 'different-local-password';
@@ -91,7 +91,7 @@ test('a lost report keeps the uploaded photo URL and bytes, including after toke
   await client.authenticate('register', input, false);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
   const photo = new File([png], 'ví đen.png', { type: 'image/png' });
-  f.db.exec('UPDATE sessions SET accessUntil = 0');
+  await expire(f.db, 'ACCESS');
   const imageUri = await client.uploadPhoto(photo);
   const report = await client.apiFetch('/lost-posts', {
     method: 'POST',

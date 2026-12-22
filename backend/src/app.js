@@ -21,8 +21,8 @@ function createApp(db, options = {}) {
     res.set('X-Content-Type-Options', 'nosniff');
     next();
   });
-  app.get('/health', (req, res) => {
-    db.prepare('SELECT 1 FROM users LIMIT 1').get();
+  app.get('/health', async (req, res) => {
+    await db.query('SELECT 1 FROM users LIMIT 1');
     res.json({ success: true, data: { status: 'ok' } });
   });
   const api = express.Router();
@@ -45,11 +45,15 @@ function createApp(db, options = {}) {
   }));
   app.use((err, req, res, next) => {
     if (res.headersSent) return next(err);
-    const status = Object.hasOwn(codes, err.status) ? Number(err.status) : 500;
+    // SQLSTATE class 22: PostgreSQL cannot store the value, such as text with a NUL character.
+    const badValue = /^22...$/.test(err.code);
+    const status = badValue ? 400 : Object.hasOwn(codes, err.status) ? Number(err.status) : 500;
     let message = err.message;
     if (status === 500) {
       console.error('Unhandled backend error:', err.code || err.name);
       message = 'Lỗi máy chủ.';
+    } else if (badValue) {
+      message = 'Dữ liệu không hợp lệ.';
     } else if (err.type === 'entity.parse.failed') {
       message = 'JSON không hợp lệ.';
     } else if (status === 413) {

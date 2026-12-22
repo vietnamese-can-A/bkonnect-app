@@ -20,10 +20,10 @@ function installMetrics(app, db, secret) {
     next();
   });
 
-  app.get('/metrics', (req, res) => {
+  app.get('/metrics', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (!timingSafeEqual(hash(req.get('Authorization') || ''), expected)) return res.sendStatus(403);
-    const rows = db.prepare('SELECT status, count(*) AS n FROM claims GROUP BY status').all();
+    const { rows } = await db.query('SELECT status, count(*)::int AS n FROM claims GROUP BY status');
     const counts = new Map(rows.map(row => [row.status, row.n]));
     const lines = [
       '# TYPE bkonnect_claims gauge',

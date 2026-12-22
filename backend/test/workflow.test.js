@@ -116,11 +116,11 @@ test('không duyệt hai món cho cùng một bài mất; giao dịch lỗi khô
   await request('a', 'POST', first + '/confirm');
 
   // Simulate a stale record at the second update in the handover transaction.
-  db.prepare("UPDATE lostPosts SET status='CLOSED' WHERE id=?").run(lost.id);
+  await db.query("UPDATE lost_reports SET status = 'CLOSED' WHERE id = $1", [lost.id]);
   await request('b', 'POST', first + '/confirm', undefined, 409);
   assert.equal((await request('b', 'GET', first)).handedOver, false);
   assert.equal((await request('b', 'GET', '/items/' + item.id)).status, 'OPEN');
-  db.prepare("UPDATE lostPosts SET status='SEARCHING' WHERE id=?").run(lost.id);
+  await db.query("UPDATE lost_reports SET status = 'SEARCHING' WHERE id = $1", [lost.id]);
   await request('b', 'POST', first + '/confirm');
   assert.equal((await request('a', 'GET', '/lost-posts/' + lost.id)).status, 'RECOVERED');
   assert.equal((await request('c', 'GET', second)).status, 'REJECTED');

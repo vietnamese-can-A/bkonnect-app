@@ -1,6 +1,7 @@
-const { transaction } = require('../../db');
+const { transaction } = require('../../transaction');
 const { requireThat, fields, text } = require('../../validation');
-const { getLost, createLost } = require('./lost-post.repository');
+const { categories, campuses, lookup } = require('../../items');
+const { getLost, createLost, updateLost } = require('./lost-post.repository');
 
 const editable = ['itemName', 'category', 'color', 'privateDescription', 'possibleLocations',
   'campus', 'building', 'lostAt', 'lostUntil', 'imageUri'];
@@ -30,29 +31,45 @@ function values(input, previous = {}) {
   if (post.imageUri) {
     requireThat(URL.canParse(post.imageUri) && /^https?:\/\//i.test(post.imageUri), 400, 'Ảnh cần URL HTTP(S).');
   }
-  return changes;
+  const category = lookup(categories, post.category);
+  const campus = post.campus && lookup(campuses, post.campus);
+  requireThat(category && (campus || !post.campus), 400, 'Danh mục hoặc cơ sở không hợp lệ.');
+  return {
+    item_name: post.itemName,
+    category_code: category.code,
+    color: post.color ?? '',
+    private_description: post.privateDescription ?? '',
+    // undefined leaves the stored list as it is. An empty list means campus and building.
+    possible_locations: changes.possibleLocations ?? (previous.id ? undefined : []),
+    campus_code: campus?.code,
+    building_name: post.building,
+    lost_at: new Date(post.lostAt).toISOString(),
+    lost_until: post.lostUntil && new Date(post.lostUntil).toISOString(),
+    image_url: post.imageUri || null,
+  };
 }
 
 function lostService(db) {
-  function get(owner, id) {
-    const post = getLost(db, owner, id);
+  async function get(owner, id) {
+    const post = await getLost(db, owner, id);
     requireThat(post, 404, 'Không tìm thấy bài mất.');
     return post;
   }
 
-  function editablePost(owner, id) {
-    const post = get(owner, id);
-    const active = db.prepare("SELECT 1 FROM claims WHERE lostPostId = ? AND status = 'ACCEPTED'").get(id);
-    requireThat(post.status === 'SEARCHING' && !active, 409, 'Bài đã đóng hoặc đang bàn giao.');
+  async function editablePost(client, owner, id) {
+    const post = await getLost(client, owner, id, { lock: true });
+    requireThat(post, 404, 'Không tìm thấy bài mất.');
+    const active = await client.query("SELECT 1 FROM claims WHERE lost_report_id = $1 AND status = 'ACCEPTED'", [id]);
+    requireThat(post.status === 'SEARCHING' && !active.rowCount, 409, 'Bài đã đóng hoặc đang bàn giao.');
     return post;
   }
 
   function closeOrRemove(owner, id, status) {
-    return transaction(db, () => {
-      editablePost(owner, id);
-      db.prepare("UPDATE claims SET status = 'REJECTED' WHERE lostPostId = ? AND status = 'PENDING'").run(id);
-      db.prepare('UPDATE lostPosts SET status = ? WHERE id = ?').run(status, id);
-      if (status === 'CLOSED') return get(owner, id);
+    return transaction(db, async client => {
+      const post = await editablePost(client, owner, id);
+      await client.query("UPDATE claims SET status = 'REJECTED' WHERE lost_report_id = $1 AND status = 'PENDING'", [id]);
+      await client.query('UPDATE lost_reports SET status = $1 WHERE id = $2', [status, id]);
+      return { ...post, status };
     });
   }
 
@@ -60,12 +77,8 @@ function lostService(db) {
     get,
     create: (owner, input) => createLost(db, owner, values(input)),
     update(owner, id, input) {
-      return transaction(db, () => {
-        const changes = values(input, editablePost(owner, id));
-        db.prepare('UPDATE lostPosts SET payload = json_patch(payload, ?) WHERE id = ?')
-          .run(JSON.stringify(changes), id);
-        return get(owner, id);
-      });
+      return transaction(db, async client =>
+        updateLost(client, id, values(input, await editablePost(client, owner, id))));
     },
     close: (owner, id) => closeOrRemove(owner, id, 'CLOSED'),
     remove: (owner, id) => closeOrRemove(owner, id, 'DELETED'),

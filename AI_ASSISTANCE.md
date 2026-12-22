@@ -11,6 +11,7 @@ Phạm vi ghi nhận là các thay đổi backend và mobile bổ sung trong b�
 | Kiểm thử, build và tài liệu | OpenAI Codex · L3 | Viết các kiểm thử, kịch bản demo và build, cấu hình npm, README backend và chỉ dẫn từ README chính. | Chạy build, ESLint backend, 17 kiểm thử tự động, demo và kiểm tra phản hồi server. |
 | Tích hợp, trạng thái và giao diện | OpenAI Codex · L3 | Viết lại xác thực, phiên, giao tiếp HTTP, màn hình và biểu mẫu trong `src/app`, `src/services`, `src/features`, `src/components`, `src/types/domain.ts`. | Typecheck, lint, bundle cho hai nền tảng, hai phiên trình duyệt độc lập với Express và SQLite tạm. |
 | Vận hành | OpenAI Codex · L3 | Bổ sung gửi thư, CORS, endpoint Prometheus, cấu hình APK và CI. | Kiểm thử cấu hình mail giả lập, dữ liệu tổng hợp và preflight. Chưa phát hành hoặc dùng dịch vụ mail thật. |
+| Chuyển sang PostgreSQL | Claude Code · L3 | Viết `backend/db/migrations/004_backend_features.sql` và chuyển các truy vấn trong `backend/src`, kiểm thử, demo từ SQLite sang PostgreSQL. `backend/src/db.js`, `backend/db/migrate.js` và migration 001 đến 003 là của Nguyen Hoang Anh (PR #10), giữ nguyên. | Build, ESLint backend, 24 kiểm thử tự động và demo trên PostgreSQL 16. |
 
 **Đóng góp độc lập và người phụ trách.** Đầu vào gồm mã nguồn mobile, tài liệu API và bản backend thử nghiệm đã có. Chưa có thông tin xác nhận thành viên nào tự triển khai, sửa đổi hoặc kiểm chứng các thay đổi backend ở trên. Các lần kiểm tra tự động do Codex chạy không được ghi nhận là kiểm chứng của sinh viên.
 

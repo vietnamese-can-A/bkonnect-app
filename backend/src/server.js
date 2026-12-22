@@ -1,7 +1,8 @@
 const { mkdirSync } = require('node:fs');
-const { resolve, join } = require('node:path');
+const { resolve } = require('node:path');
 const { createApp } = require('./app');
-const { openDatabase } = require('./db');
+const { createPool } = require('./db');
+const { migrate } = require('../db/migrate');
 const { createCodeSender } = require('./auth');
 
 const env = process.env;
@@ -22,14 +23,20 @@ if (!['https:', 'http:'].includes(url.protocol) || (production && url.protocol !
   throw new Error('PUBLIC_BASE_URL must be an origin, HTTPS in production');
 }
 mkdirSync(dataDir, { recursive: true });
-const db = openDatabase(join(dataDir, 'bkonnect.sqlite'));
+const db = createPool();
 const app = createApp(db, {
   dataDir, publicBaseUrl: url.origin, requireVerifiedEmail, onCode, metricsToken: env.METRICS_TOKEN,
   production, webOrigins: (env.WEB_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean),
 });
-const server = app.listen(port, host, () => {
-  console.log('BKonnect backend listening on %s:%d | %s/health', host, port, url.origin);
+migrate(db).then(() => {
+  const server = app.listen(port, host, () => {
+    console.log('BKonnect backend listening on %s:%d | %s/health', host, port, url.origin);
+  });
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.once(signal, () => server.close(() => db.end()));
+  }
+}).catch(err => {
+  console.error('Không mở được PostgreSQL. Kiểm tra DATABASE_URL và db/README.md.', err.message || err.code);
+  process.exitCode = 1;
+  return db.end();
 });
-for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.once(signal, () => server.close(() => db.close()));
-}

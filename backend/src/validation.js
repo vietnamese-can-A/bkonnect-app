@@ -11,4 +11,8 @@ function text(value, label) {
   requireThat(typeof value === 'string' && value.trim() && value.length <= 2000, 400, 'Giá trị không hợp lệ: ' + label);
   return value.trim();
 }
-module.exports = { requireThat, fields, text };
+// PostgreSQL raises an error when a uuid column is compared with any other text.
+function isId(value) {
+  return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+}
+module.exports = { requireThat, fields, text, isId };

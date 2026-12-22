@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { fixture } = require('./helpers');
+const { fixture, expire } = require('./helpers');
 const { createCodeSender } = require('../src/auth');
 
 const account = {
@@ -18,8 +18,8 @@ test('registration, login, rotation, expiry and logout keep credentials private'
   assert.equal(first.user.verified, false);
   assert.equal(first.user.email, account.email);
   assert.equal(first.user.passwordHash, undefined);
-  const stored = db.prepare('SELECT passwordHash FROM users WHERE id = ?').get(first.user.id);
-  assert.notEqual(stored.passwordHash, account.password);
+  const { rows: [stored] } = await db.query('SELECT password_hash FROM users WHERE id = $1', [first.user.id]);
+  assert.notEqual(stored.password_hash, account.password);
   const credentials = { identifier: account.studentId, password: account.password };
   await call('POST', '/auth/login', { ...credentials, password: 'incorrect' }, undefined, 401);
   const login = await call('POST', '/auth/login', credentials);
@@ -33,7 +33,7 @@ test('registration, login, rotation, expiry and logout keep credentials private'
   await call('GET', '/auth/me', undefined, rotated.accessToken, 401);
   await call('POST', '/auth/refresh-token', { refreshToken: rotated.refreshToken }, undefined, 401);
   assert.equal((await call('GET', '/auth/me', undefined, first.accessToken)).id, first.user.id);
-  db.exec('UPDATE sessions SET accessUntil = 0');
+  await expire(db, 'ACCESS');
   await call('GET', '/auth/me', undefined, first.accessToken, 401);
 });
 
@@ -60,7 +60,7 @@ test('one-use codes are purpose-bound, expire and revoke all sessions on reset',
   const password = 'new-local-password';
   const resetPassword = (code, status) =>
     call('POST', '/auth/reset-password', { email, code, password }, undefined, status);
-  db.exec('UPDATE auth_codes SET expires = 0');
+  await expire(db, 'PASSWORD_RESET');
   await resetPassword(reset.code, 400);
   await call('POST', '/auth/forgot-password', { email });
   await resetPassword(messages[2].code, 200);

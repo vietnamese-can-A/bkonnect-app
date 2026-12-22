@@ -8,9 +8,14 @@
     "lan": "node --env-file-if-exists=.env scripts/lan.js",
     "build": "node scripts/build.js",
     "start": "node --env-file-if-exists=.env dist/server.js",
-    "test": "node --test test/*.test.js",
-    "demo": "node scripts/demo.js",
-    "check": "node scripts/build.js --check"
+    "test": "node --env-file-if-exists=.env --test test/*.test.js",
+    "demo": "node --env-file-if-exists=.env scripts/demo.js",
+    "check": "node scripts/build.js --check",
+    "db:migrate": "node db/migrate.js"
   },
-  "dependencies": { "express": "^5.1.0" }
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "express": "^5.1.0",
+    "pg": "^8.23.1"
+  }
 }

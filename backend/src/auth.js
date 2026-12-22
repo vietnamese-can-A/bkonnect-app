@@ -1,12 +1,13 @@
 const { Buffer } = require('node:buffer');
 const { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } = require('node:crypto');
 const { promisify } = require('node:util');
-const { transaction } = require('./db');
+const { transaction } = require('./transaction');
 const { requireThat, fields, text } = require('./validation');
 
 const derive = promisify(scrypt);
 const minute = 60_000;
 const day = 1440 * minute;
+const codePurposes = { verify: 'EMAIL_VERIFY', reset: 'PASSWORD_RESET' };
 const digest = value => createHash('sha256').update(value).digest('hex');
 const token = () => randomBytes(32).toString('base64url');
 const ok = (res, data, status = 200) => res.status(status).json({ success: true, data });
@@ -29,8 +30,8 @@ async function hashPassword(password, salt = randomBytes(16).toString('hex')) {
 }
 
 function profile(user) {
-  const { id, fullName, studentId, email } = user;
-  return { id, fullName, studentId, email, verified: Boolean(user.verified), role: 'STUDENT' };
+  return { id: user.id, fullName: user.full_name, studentId: user.student_id, email: user.email,
+    verified: user.email_verified, role: user.role };
 }
 
 // No delivery destination is accepted from the client. Codes never appear in HTTP responses.
@@ -94,47 +95,35 @@ function rateLimiter() {
 }
 
 function installAuth(api, db, { requireVerifiedEmail = false, onCode } = {}) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS sessions (
-      accessHash TEXT PRIMARY KEY,
-      refreshHash TEXT NOT NULL UNIQUE,
-      userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      accessUntil INTEGER NOT NULL,
-      refreshUntil INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS sessions_user ON sessions(userId);
-    CREATE TABLE IF NOT EXISTS auth_codes (
-      userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      purpose TEXT NOT NULL,
-      codeHash TEXT NOT NULL,
-      expires INTEGER NOT NULL,
-      PRIMARY KEY (userId, purpose)
-    );
-  `);
   const limit = rateLimiter();
-  const findEmail = db.prepare('SELECT * FROM users WHERE email = ?');
-  const findId = db.prepare('SELECT * FROM users WHERE id = ?');
-  function session(user, refreshUntil) {
+  const one = async (client, sql, params) => (await client.query(sql, params)).rows[0];
+  const findEmail = (client, email) => one(client, 'SELECT * FROM users WHERE lower(email) = $1', [email]);
+  // Creating a session locks the user first, so a password reset revokes every session.
+  const lockUser = (client, id) => one(client, 'SELECT * FROM users WHERE id = $1 FOR UPDATE', [id]);
+
+  async function session(client, user, refreshUntil) {
     const accessToken = token();
     const refreshToken = token();
-    const now = Date.now();
-    db.prepare('DELETE FROM sessions WHERE refreshUntil <= ?').run(now);
-    db.prepare('INSERT INTO sessions (accessHash,refreshHash,userId,accessUntil,refreshUntil) VALUES (?,?,?,?,?)')
-      .run(digest(accessToken), digest(refreshToken), user.id, Math.min(now + 15 * minute, refreshUntil), refreshUntil);
+    await client.query('DELETE FROM auth_tokens WHERE user_id = $1 AND expires_at <= now()', [user.id]);
+    await client.query(`INSERT INTO auth_tokens (token_hash, user_id, purpose, session_id, expires_at) VALUES
+      ($1, $3, 'ACCESS', $4, least(now() + interval '15 minutes', $5::timestamptz)),
+      ($2, $3, 'REFRESH', $4, $5)`,
+      [digest(accessToken), digest(refreshToken), user.id, randomUUID(), refreshUntil]);
     return { user: sessionProfile(user), accessToken, refreshToken };
   }
 
   function sessionProfile(user) {
-    return { ...profile(user), requiresVerification: requireVerifiedEmail && !user.verified };
+    return { ...profile(user), requiresVerification: requireVerifiedEmail && !user.email_verified };
   }
 
-  function identify(req, res, next) {
+  async function identify(req, res, next) {
     const auth = /^Bearer (\S+)$/i.exec(req.get('Authorization') || '');
     requireThat(auth, 401, 'Cần đăng nhập.');
-    req.accessHash = digest(auth[1]);
-    const user = db.prepare(`SELECT u.* FROM sessions s JOIN users u ON s.userId = u.id
-      WHERE s.accessHash = ? AND s.accessUntil > ?`).get(req.accessHash, Date.now());
+    const user = await one(db, `SELECT u.*, t.session_id FROM auth_tokens t JOIN users u ON u.id = t.user_id
+      WHERE t.token_hash = $1 AND t.purpose = 'ACCESS' AND t.expires_at > now() AND t.revoked_at IS NULL`,
+      [digest(auth[1])]);
     requireThat(user, 401, 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.');
+    req.sessionId = user.session_id;
     req.user = sessionProfile(user);
     next();
   }
@@ -142,26 +131,28 @@ function installAuth(api, db, { requireVerifiedEmail = false, onCode } = {}) {
   async function deliver(user, purpose) {
     const code = randomBytes(16).toString('hex');
     const hash = digest(code);
-    db.prepare(`INSERT INTO auth_codes (userId,purpose,codeHash,expires) VALUES (?,?,?,?)
-      ON CONFLICT(userId,purpose) DO UPDATE SET codeHash=excluded.codeHash, expires=excluded.expires`)
-      .run(user.id, purpose, hash, Date.now() + 15 * minute);
+    await db.query(`INSERT INTO auth_tokens (token_hash, user_id, purpose, expires_at)
+      VALUES ($1, $2, $3, now() + interval '15 minutes')
+      ON CONFLICT (user_id, purpose) WHERE purpose IN ('PASSWORD_RESET', 'EMAIL_VERIFY')
+      DO UPDATE SET token_hash = excluded.token_hash, created_at = excluded.created_at,
+        expires_at = excluded.expires_at, revoked_at = NULL`, [hash, user.id, codePurposes[purpose]]);
     try {
       await onCode({ email: user.email, purpose, code });
     } catch {
-      db.prepare('DELETE FROM auth_codes WHERE codeHash = ?').run(hash);
+      await db.query('DELETE FROM auth_tokens WHERE token_hash = $1', [hash]);
       console.error('Không thể chuyển thư BKonnect tới dịch vụ email.');
       return false;
     }
     return true;
   }
 
-  function consumeCode(email, purpose, code) {
-    const user = findEmail.get(email);
-    const used = user && db.prepare(`DELETE FROM auth_codes
-      WHERE userId = ? AND purpose = ? AND codeHash = ? AND expires > ?`)
-      .run(user.id, purpose, digest(code), Date.now());
-    requireThat(used?.changes === 1, 400, 'Mã không hợp lệ hoặc đã hết hạn.');
-    return user;
+  async function consumeCode(client, email, purpose, code) {
+    const used = await one(client, `DELETE FROM auth_tokens t USING users u
+      WHERE u.id = t.user_id AND lower(u.email) = $1 AND t.purpose = $2 AND t.token_hash = $3
+        AND t.expires_at > now() AND t.revoked_at IS NULL
+      RETURNING t.user_id`, [email, codePurposes[purpose], digest(code)]);
+    requireThat(used, 400, 'Mã không hợp lệ hoặc đã hết hạn.');
+    return used.user_id;
   }
 
   api.use('/auth', (req, res, next) => {
@@ -179,15 +170,12 @@ function installAuth(api, db, { requireVerifiedEmail = false, onCode } = {}) {
     requireThat(fullName.length <= 120 && /^\d{6,12}$/.test(studentId), 400, 'Tên hoặc MSSV không hợp lệ.');
     requireThat(!requireVerifiedEmail || onCode, 503, 'Chưa cấu hình xác minh email.');
     const passwordHash = await hashPassword(req.body.password);
-    const user = transaction(db, () => {
-      const id = randomUUID();
-      const created = db.prepare(`INSERT INTO users (id,fullName,studentId,email,passwordHash,createdAt)
-        VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING`)
-        .run(id, fullName, studentId, email, passwordHash, new Date().toISOString());
-      requireThat(created.changes === 1, 409, 'MSSV hoặc email đã được sử dụng.');
-      return findId.get(id);
+    const { user, data } = await transaction(db, async client => {
+      const created = await one(client, `INSERT INTO users (full_name, student_id, email, password_hash)
+        VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING *`, [fullName, studentId, email, passwordHash]);
+      requireThat(created, 409, 'MSSV hoặc email đã được sử dụng.');
+      return { user: created, data: await session(client, created, new Date(Date.now() + 30 * day)) };
     });
-    const data = session(user, Date.now() + 30 * day);
     if (requireVerifiedEmail) data.verificationSent = await deliver(user, 'verify');
     ok(res, data, 201);
   });
@@ -198,32 +186,40 @@ function installAuth(api, db, { requireVerifiedEmail = false, onCode } = {}) {
     requireThat(req.body.remember === undefined || typeof req.body.remember === 'boolean', 400, 'remember không hợp lệ.');
     limit('login:' + req.ip + ':' + digest(identifier), 10);
     const user = /^\d+$/.test(identifier)
-      ? db.prepare('SELECT * FROM users WHERE studentId = ?').get(identifier)
-      : findEmail.get(identifier.includes('@') ? identifier : identifier + '@hcmut.edu.vn');
-    const candidate = await hashPassword(req.body.password, user?.passwordHash.split(':')[0]);
-    // A password reset may have finished while scrypt ran.
-    const current = user && findId.get(user.id);
-    requireThat(current && Buffer.byteLength(current.passwordHash) === Buffer.byteLength(candidate)
-      && timingSafeEqual(Buffer.from(candidate), Buffer.from(current.passwordHash)),
-      401, 'Thông tin đăng nhập không hợp lệ.');
-    ok(res, session(current, Date.now() + (req.body.remember === false ? 1 : 30) * day));
+      ? await one(db, 'SELECT * FROM users WHERE student_id = $1', [identifier])
+      : await findEmail(db, identifier.includes('@') ? identifier : identifier + '@hcmut.edu.vn');
+    const candidate = await hashPassword(req.body.password, user?.password_hash.split(':')[0]);
+    const data = await transaction(db, async client => {
+      // A password reset may have finished while scrypt ran.
+      const current = user && await lockUser(client, user.id);
+      requireThat(current && Buffer.byteLength(current.password_hash) === Buffer.byteLength(candidate)
+        && timingSafeEqual(Buffer.from(candidate), Buffer.from(current.password_hash)),
+        401, 'Thông tin đăng nhập không hợp lệ.');
+      return session(client, current, new Date(Date.now() + (req.body.remember === false ? 1 : 30) * day));
+    });
+    ok(res, data);
   });
 
-  api.post('/auth/refresh-token', (req, res) => {
+  api.post('/auth/refresh-token', async (req, res) => {
     fields(req.body, ['refreshToken']);
     const hash = digest(text(req.body.refreshToken, 'refreshToken'));
-    const data = transaction(db, () => {
-      const row = db.prepare('SELECT * FROM sessions WHERE refreshHash = ? AND refreshUntil > ?').get(hash, Date.now());
+    const data = await transaction(db, async client => {
+      const active = `SELECT user_id, session_id, expires_at FROM auth_tokens WHERE token_hash = $1
+        AND purpose = 'REFRESH' AND expires_at > now() + interval '1 second' AND revoked_at IS NULL`;
+      const owner = await one(client, active, [hash]);
+      const user = owner && await lockUser(client, owner.user_id);
+      // Read again under the lock: a parallel request may have used this token.
+      const row = user && await one(client, active, [hash]);
       requireThat(row, 401, 'Phiên đăng nhập đã hết hạn.');
-      db.prepare('DELETE FROM sessions WHERE refreshHash = ?').run(hash);
-      return session(findId.get(row.userId), row.refreshUntil);
+      await client.query('DELETE FROM auth_tokens WHERE session_id = $1', [row.session_id]);
+      return session(client, user, row.expires_at);
     });
     ok(res, data);
   });
 
   api.get('/auth/me', identify, (req, res) => ok(res, req.user));
-  api.post('/auth/logout', identify, (req, res) => {
-    db.prepare('DELETE FROM sessions WHERE accessHash = ?').run(req.accessHash);
+  api.post('/auth/logout', identify, async (req, res) => {
+    await db.query('DELETE FROM auth_tokens WHERE session_id = $1', [req.sessionId]);
     ok(res, { loggedOut: true });
   });
 
@@ -233,19 +229,19 @@ function installAuth(api, db, { requireVerifiedEmail = false, onCode } = {}) {
       const email = emailOf(req.body.email);
       requireThat(onCode, 503, 'Chưa cấu hình dịch vụ email.');
       limit('mail:' + purpose + ':' + email, 5);
-      const user = findEmail.get(email);
-      if (user && (purpose === 'reset' || !user.verified)) await deliver(user, purpose);
+      const user = await findEmail(db, email);
+      if (user && (purpose === 'reset' || !user.email_verified)) await deliver(user, purpose);
       ok(res, { message: 'Nếu tài khoản phù hợp, bạn sẽ nhận được email hướng dẫn.' });
     });
   }
 
-  api.post('/auth/verify-email', (req, res) => {
+  api.post('/auth/verify-email', async (req, res) => {
     fields(req.body, ['email', 'code']);
     const email = emailOf(req.body.email);
     const code = text(req.body.code, 'code');
-    transaction(db, () => {
-      const user = consumeCode(email, 'verify', code);
-      db.prepare('UPDATE users SET verified = 1 WHERE id = ?').run(user.id);
+    await transaction(db, async client => {
+      const userId = await consumeCode(client, email, 'verify', code);
+      await client.query('UPDATE users SET email_verified = true WHERE id = $1', [userId]);
     });
     ok(res, { verified: true });
   });
@@ -256,16 +252,16 @@ function installAuth(api, db, { requireVerifiedEmail = false, onCode } = {}) {
     const email = emailOf(req.body.email);
     const code = text(req.body.code, 'code');
     const hash = await hashPassword(req.body.password);
-    transaction(db, () => {
-      const user = consumeCode(email, 'reset', code);
-      db.prepare('UPDATE users SET passwordHash = ? WHERE id = ?').run(hash, user.id);
-      db.prepare('DELETE FROM sessions WHERE userId = ?').run(user.id);
+    await transaction(db, async client => {
+      const userId = await consumeCode(client, email, 'reset', code);
+      await client.query('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, userId]);
+      await client.query("DELETE FROM auth_tokens WHERE user_id = $1 AND purpose IN ('ACCESS', 'REFRESH')", [userId]);
     });
     ok(res, { reset: true });
   });
 
   return function authenticate(req, res, next) {
-    identify(req, res, () => {
+    return identify(req, res, () => {
       requireThat(!requireVerifiedEmail || req.user.verified, 403, 'Hãy xác thực email trường.');
       next();
     });
