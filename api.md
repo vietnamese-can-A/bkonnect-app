@@ -420,3 +420,21 @@ Dùng để hiển thị dữ liệu dropdown trên màn hình "Báo nhặt đư
   }
 }
 ```
+## 5. Kết nối và bàn giao (đề xuất cho Backend)
+
+FE sử dụng các kiểu dữ liệu trong `src/api/handover.ts` và `src/features/app-state/workflow.ts`. Các API dưới đây mới được kiểm thử bằng máy chủ giả lập. Dùng định dạng phản hồi chung của dự án.
+
+- `GET /user/activities` trả thêm `claims` của người dùng và các vật phẩm liên quan trong `foundPosts`. Mỗi yêu cầu có `id`, `itemId`, `by` (người yêu cầu), `status`, cùng các trường tùy chọn `reportId`, `requesterName`, `given`, `received`. Bằng chứng riêng chỉ dành cho người có quyền duyệt. Khi tạo yêu cầu, trả về `claimId` để FE dùng cùng mã với máy chủ.
+- `POST /claims/:id/review` nhận `decision` là `accept` hoặc `reject` và trả về yêu cầu đã cập nhật. Chỉ người nhặt được duyệt. Chỉ cho phép một yêu cầu đang bàn giao trên mỗi vật phẩm.
+- `GET /claims/:id/handover` trả về `Conversation` gồm `claim`, `peer`, `messages` theo thứ tự thời gian và `meeting` nếu có. FE tải lại mỗi 5 giây khi màn hình đang hoạt động.
+- `POST /claims/:id/handover` nhận một trong các thao tác sau và trả về `Conversation` đã cập nhật.
+
+| type | Trường bổ sung | Xử lý |
+|---|---|---|
+| message | text | Gửi tin nhắn văn bản |
+| propose | place, at | Đề xuất địa điểm và thời gian theo ISO 8601 |
+| agree | meetingId | Chỉ bên kia được đồng ý đề xuất hiện tại |
+| confirm | Không | Ghi nhận giao hoặc nhận theo vai trò, chỉ hoàn tất khi cả hai đã xác nhận |
+| cancel | Không | Hủy bàn giao và mở lại bài đăng |
+
+Máy chủ xác thực người gửi từ token và kiểm tra quyền của hai bên trên từng yêu cầu. Chỉ cho đọc và ghi tin nhắn khi yêu cầu đã được chấp nhận. Khi hoàn tất hoặc hủy, trả trạng thái cuối cho hai bên và bỏ nội dung tin nhắn cùng thông tin liên hệ khỏi phản hồi.

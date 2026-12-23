@@ -1,4 +1,4 @@
-import * as SecureStore from 'expo-secure-store';
+import * as SecureStore from './tokenStore';
 
 const API_BASE_URL = 'https://api.bkonnect.edu.vn/api/v1';
 const DEFAULT_TIMEOUT = 10000; // Thời gian chờ tối đa: 10 giây
@@ -14,12 +14,18 @@ interface FetchOptions extends Omit<RequestInit, 'body'> {
  */
 export async function apiFetch<T = any>(
   endpoint: string,
-  options: FetchOptions = {}
+  options: FetchOptions = {},
 ): Promise<{ success: boolean; data?: T; message?: string; statusCode?: number }> {
-  const { requiresAuth = true, headers, timeout = DEFAULT_TIMEOUT, body, ...customConfig } = options;
+  const {
+    requiresAuth = true,
+    headers,
+    timeout = DEFAULT_TIMEOUT,
+    body,
+    ...customConfig
+  } = options;
 
   // 1. Lấy Access Token từ SecureStore
-  let token = await SecureStore.getItemAsync('accessToken');
+  const token = requiresAuth ? await SecureStore.getItemAsync('accessToken') : null;
 
   // Kiểm tra nếu dữ liệu truyền vào là FormData (Tải ảnh/file)
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
@@ -38,8 +44,8 @@ export async function apiFetch<T = any>(
   const reqBody = isFormData
     ? body
     : body && typeof body === 'object'
-    ? JSON.stringify(body)
-    : body;
+      ? JSON.stringify(body)
+      : body;
 
   // Tạo AbortController để xử lý Timeout
   const controller = new AbortController();
@@ -104,7 +110,7 @@ export async function apiFetch<T = any>(
       result = null;
     }
 
-    if (!response.ok) {
+    if (!response.ok || result?.success === false) {
       return {
         success: false,
         statusCode: response.status,

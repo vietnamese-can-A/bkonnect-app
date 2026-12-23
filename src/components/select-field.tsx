@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Modal, Pressable, StyleSheet, Text } from 'react-native';
 
 import { colors, radii, shadows } from '@/constants/theme';
 
@@ -25,7 +25,8 @@ export function SelectField({
       <Pressable
         accessibilityRole="button"
         onPress={() => setOpen(true)}
-        style={({ pressed }) => [styles.trigger, pressed && styles.pressed]}>
+        style={({ pressed }) => [styles.trigger, pressed && styles.pressed]}
+      >
         <Text numberOfLines={1} style={[styles.value, !value && styles.placeholder]}>
           {value || placeholder}
         </Text>
@@ -47,8 +48,11 @@ export function SelectField({
                       onChange(item);
                       setOpen(false);
                     }}
-                    style={[styles.option, active && styles.optionActive]}>
-                    <Text style={[styles.optionText, active && styles.optionTextActive]}>{item}</Text>
+                    style={[styles.option, active && styles.optionActive]}
+                  >
+                    <Text style={[styles.optionText, active && styles.optionTextActive]}>
+                      {item}
+                    </Text>
                     {active && <Text style={styles.check}>✓</Text>}
                   </Pressable>
                 );

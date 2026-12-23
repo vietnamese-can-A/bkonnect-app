@@ -6,8 +6,8 @@ const daysAgo = (days: number) => hoursAgo(days * 24);
 
 export const currentUser: User = {
   id: 'user-owner',
-  name: 'Nguyễn Minh Anh',
-  email: 'student@hcmut.edu.vn',
+  name: 'Nguyễn Minh An',
+  email: 'an.nguyen@hcmut.edu.vn',
   studentId: '2210001',
   faculty: 'Khoa Khoa học & Kỹ thuật Máy tính',
   initials: 'MA',
@@ -17,8 +17,8 @@ export const seedUsers: User[] = [
   currentUser,
   {
     id: 'user-tuan',
-    name: 'Lê Minh Tuấn',
-    email: 'tuan.le@hcmut.edu.vn',
+    name: 'Trần Minh Tuấn',
+    email: 'tuan.tran@hcmut.edu.vn',
     studentId: '2213472',
     faculty: 'Khoa Điện - Điện tử',
     initials: 'MT',
@@ -49,7 +49,7 @@ export const seedLostReports: LostReport[] = [
     category: 'Máy tính',
     color: 'Xanh dương',
     privateDescription:
-      'Mặt sau có nhãn tên Minh Anh và một vết xước nhỏ cạnh ngăn pin. Bao máy màu xám.',
+      'Mặt sau có nhãn tên Minh An và một vết xước nhỏ cạnh ngăn pin. Bao máy màu xám.',
     possibleLocations: ['Tòa H6', 'Cơ sở 2 (Dĩ An)'],
     lostAt: hoursAgo(5),
     status: 'SEARCHING',
@@ -85,7 +85,7 @@ export const seedFoundPosts: FoundPost[] = [
   {
     id: 'found-casio-blue',
     finderId: 'user-tuan',
-    title: 'Máy tính Casio fx-580VN X màu xanh',
+    title: 'Máy tính Casio fx-580VN X',
     category: 'Máy tính',
     color: 'Xanh dương',
     description: 'Nhặt được sau giờ học, máy đang được giữ nguyên hiện trạng để chờ xác minh.',
@@ -94,7 +94,7 @@ export const seedFoundPosts: FoundPost[] = [
     specificLocation: 'Phòng 106, dãy bàn gần cửa sổ',
     foundAt: hoursAgo(3),
     imageKey: 'calculator',
-    custody: 'Đang được Lê Minh Tuấn giữ tại lớp',
+    custody: 'Đang được Trần Minh Tuấn giữ tại lớp',
     status: 'OPEN',
     createdAt: hoursAgo(2.5),
   },

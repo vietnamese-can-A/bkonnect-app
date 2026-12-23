@@ -1,3 +1,4 @@
+import { Camera } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Alert, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -14,7 +15,7 @@ export function ImagePickerField({
   imageUri,
   onChange,
   title = 'Chụp ảnh hoặc tải ảnh lên',
-  description = 'Hỗ trợ JPG, PNG. Ảnh chỉ được lưu cục bộ trong phiên demo.',
+  description = 'Hỗ trợ JPG, PNG tối đa 10 MB.',
 }: ImagePickerFieldProps) {
   const pickImage = async () => {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -32,7 +33,15 @@ export function ImagePickerField({
     });
 
     if (!result.canceled && result.assets[0]) {
-      onChange(result.assets[0].uri);
+      const asset = result.assets[0];
+      if (
+        (asset.fileSize ?? 0) > 10 * 1024 * 1024 ||
+        (asset.mimeType && !['image/jpeg', 'image/png'].includes(asset.mimeType))
+      ) {
+        Alert.alert('Ảnh không hợp lệ', 'Chọn JPG hoặc PNG tối đa 10 MB.');
+        return;
+      }
+      onChange(asset.uri);
     }
   };
 
@@ -40,12 +49,13 @@ export function ImagePickerField({
     <Pressable
       accessibilityRole="button"
       onPress={pickImage}
-      style={({ pressed }) => [styles.dropArea, pressed && styles.pressed]}>
+      style={({ pressed }) => [styles.dropArea, pressed && styles.pressed]}
+    >
       {imageUri ? (
         <Image source={{ uri: imageUri }} resizeMode="cover" style={styles.preview} />
       ) : (
         <View style={styles.iconBox}>
-          <Text style={styles.icon}>＋</Text>
+          <Camera color={colors.indigo} size={23} />
         </View>
       )}
       <Text style={styles.title}>{imageUri ? 'Đổi ảnh đã chọn' : title}</Text>

@@ -1,39 +1,18 @@
 import { Stack } from 'expo-router';
-import * as SecureStore from 'expo-secure-store';
-import { useEffect } from 'react';
-import { StatusBar } from 'react-native';
-import { useRouter } from 'expo-router';
-
+import { useFonts } from 'expo-font';
+import { Platform, StatusBar, View } from 'react-native';
 import { AppStateProvider, useAppState } from '@/features/app-state/app-state-context';
-
-
-
+import { colors } from '@/constants/theme';
 function RootNavigator() {
   const { isAuthenticated } = useAppState();
-  const router = useRouter();
-  useEffect(() => {
-      async function checkAutoLogin() {
-        // Đọc refresh token từ bộ nhớ an toàn
-        const refreshToken = await SecureStore.getItemAsync('refreshToken');
-        
-        if (refreshToken) {
-          // Đã ghi nhớ -> Vào thẳng Trang chủ
-          router.replace('/(tabs)');
-        } else {
-          // Không ghi nhớ -> Ở lại trang Đăng nhập
-          router.replace('/login');
-        }
-      }
-
-      checkAutoLogin();
-    }, []);
-
   return (
-    <Stack screenOptions={{ headerShown: false }}>
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: 'white' } }}>
       <Stack.Protected guard={isAuthenticated}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="found/[id]" />
         <Stack.Screen name="matches/index" />
+        <Stack.Screen name="report" />
+        <Stack.Screen name="handover/[id]" />
       </Stack.Protected>
       <Stack.Protected guard={!isAuthenticated}>
         <Stack.Screen name="login" />
@@ -41,12 +20,27 @@ function RootNavigator() {
     </Stack>
   );
 }
-
 export default function RootLayout() {
+  const [ready, error] = useFonts({
+    BK: require('@expo-google-fonts/be-vietnam-pro/400Regular/BeVietnamPro_400Regular.ttf'),
+    BKBold: require('@expo-google-fonts/be-vietnam-pro/700Bold/BeVietnamPro_700Bold.ttf'),
+  });
+  if (!ready && !error) return null;
   return (
     <AppStateProvider>
-      <StatusBar barStyle="light-content" backgroundColor="#030391" />
-      <RootNavigator />
+      <StatusBar barStyle="light-content" />
+      <View style={{ flex: 1, backgroundColor: colors.indigoSoft }}>
+        <View
+          style={{
+            flex: 1,
+            width: '100%',
+            alignSelf: 'center',
+            maxWidth: Platform.OS === 'web' ? 560 : undefined,
+          }}
+        >
+          <RootNavigator />
+        </View>
+      </View>
     </AppStateProvider>
   );
 }
