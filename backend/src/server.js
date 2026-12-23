@@ -13,7 +13,7 @@ const requireVerifiedEmail = production || env.REQUIRE_VERIFIED_EMAIL !== 'false
 const dataDir = resolve(env.DATA_DIR || './data');
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
 const onCode = createCodeSender(env);
-if (production && !onCode) throw new Error('Production requires Resend or a mail webhook');
+if (production && !onCode) throw new Error('Production requires Gmail, Resend or a mail webhook');
 if (!env.PUBLIC_BASE_URL && host !== '127.0.0.1' && host !== 'localhost') {
   throw new Error('Set PUBLIC_BASE_URL to the API origin reachable from the phone');
 }

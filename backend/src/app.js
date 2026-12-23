@@ -6,6 +6,7 @@ const { installAuth } = require('./auth');
 const { installItems } = require('./items');
 const { installWorkflow } = require('./workflow');
 const { installActivities } = require('./activities');
+const { claimPhotos } = require('./claim-photos');
 const { installUploads } = require('./uploads');
 
 const codes = {
@@ -36,7 +37,9 @@ function createApp(db, options = {}) {
   const authenticate = installAuth(api, db, options);
   api.use(authenticate);
   installItems(api, db);
-  installWorkflow(api, db);
+  const photos = claimPhotos(options);
+  photos.install(app, api);
+  installWorkflow(api, db, photos);
   installActivities(api, db);
   installUploads(app, api, options);
 

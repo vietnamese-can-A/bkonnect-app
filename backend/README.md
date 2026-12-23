@@ -96,9 +96,19 @@ if (-not (Test-Path -LiteralPath '.env')) { Copy-Item -LiteralPath '.env.example
 | `HOST=127.0.0.1` và `PORT=3000` | Địa chỉ lắng nghe và cổng. |
 | `PUBLIC_BASE_URL=http://127.0.0.1:3000` | Địa chỉ gốc để tạo liên kết ảnh. Không thêm `/api/v1`. Khi đổi cổng, nhớ đổi cả địa chỉ này. |
 | `DATABASE_URL` | Địa chỉ PostgreSQL. Xem [hướng dẫn database](db/README.md). Server tự tạo bảng khi chạy lần đầu. |
-| `DATA_DIR=./data` | Thư mục chứa `uploads/`, tính từ nơi khởi động tiến trình. Server tự tạo thư mục. |
+| `DATA_DIR=./data` | Thư mục chứa `uploads/` (ảnh bài đăng) và `claim-photos/` (ảnh minh chứng riêng), tính từ nơi khởi động tiến trình. Server tự tạo thư mục. |
 | `REQUIRE_VERIFIED_EMAIL=true` | Mặc định yêu cầu xác minh. Chỉ dùng `false` cho thử nghiệm cục bộ. Bản production luôn yêu cầu xác minh. |
 | `MAIL_WEBHOOK_URL` và `MAIL_WEBHOOK_TOKEN` | Khi không đặt dịch vụ gửi thư ở local, mã xác minh và đặt lại mật khẩu hiện tại cửa sổ server khi có yêu cầu tương ứng. Không gửi email thật. |
+| `GMAIL_USER` và `GMAIL_APP_PASSWORD` | Gửi mã thật từ một tài khoản Gmail. Xem các bước bên dưới. |
+
+**Gửi email thật bằng Gmail.** Nên tạo một tài khoản Gmail riêng cho dự án. Bật [xác minh 2 bước](https://myaccount.google.com/signinoptions/twosv), rồi tạo [mật khẩu ứng dụng](https://myaccount.google.com/apppasswords). Tài khoản do trường hoặc tổ chức quản lý có thể không có mục này. Thêm hai dòng vào `.env` rồi khởi động lại server.
+
+```dotenv
+GMAIL_USER=ten-tai-khoan@gmail.com
+GMAIL_APP_PASSWORD=mật khẩu ứng dụng 16 ký tự
+```
+
+Chỉ bật một dịch vụ gửi thư. Khi Gmail được bật, dòng `[local mail]` không còn xuất hiện. Gmail cá nhân gửi tối đa khoảng 500 người nhận mỗi 24 giờ. Đổi mật khẩu Google sẽ thu hồi mật khẩu ứng dụng. Để quay lại chế độ in mã, xóa hai dòng trên và khởi động lại.
 
 **Thử kết nối từ điện thoại** trên cùng Wi-Fi riêng. Dùng `ipconfig` để xem IPv4 của máy. Ví dụ nếu máy có IP `192.168.1.5`, đặt ba dòng trong `.env` như sau rồi khởi động lại server.
 
@@ -129,18 +139,22 @@ Thành công trả `{ success: true, data }`. Xóa thành công trả `204` vớ
 | `GET /master-data` | Danh mục, cơ sở, tòa nhà và hình thức giữ đồ. |
 | `POST /upload` | Gửi `multipart/form-data` với một trường `file` PNG hoặc JPEG tối đa 10 MiB. Lấy `data.imageUrl` để đăng tin. |
 | `GET /items/feed?q=vi&campus=DA&building=H1&category=WALLET_BAG&page=1&limit=10` | Tìm kiếm không dấu, lọc rồi phân trang. Mỗi tham số đều tùy chọn. |
-| `POST /items` | Tạo bài nhặt với `title`, `categoryCode`, `campusCode`, `buildingId`, `room`, `holdingStatus`. Có thể thêm `foundAt`, `color`, `description`, `imageUrl`. |
+| `POST /items` | Tạo bài nhặt với `title`, `categoryCode`, `campusCode`, `buildingId`, `room`, `holdingStatus`. Có thể thêm `foundAt`, `color`, `description`, `imageUrl`, `secretDescription` và `secretFields`. |
 | `GET`, `PATCH`, `DELETE /items/:id` và `POST /items/:id/close` | Xem, sửa, xóa hoặc đóng bài nhặt. Chỉ người đăng có quyền thay đổi. |
-| `GET /lost-posts`, `POST /lost-posts` | Xem bài của mình hoặc tạo với `itemName`, `category`, `lostAt` dạng ISO 8601 và `possibleLocations` dạng mảng, hoặc địa điểm gồm `campus` và `building`. |
+| `GET /lost-posts`, `POST /lost-posts` | Xem bài của mình hoặc tạo với `itemName`, `category`, `lostAt` dạng ISO 8601 và `possibleLocations` dạng mảng, hoặc địa điểm gồm `campus` và `building`. Tùy chọn `lostUntil` là cuối khoảng thời gian, gửi chuỗi rỗng khi sửa để bỏ. |
 | `GET`, `PATCH`, `DELETE /lost-posts/:id` và `POST /lost-posts/:id/close` | Thao tác với bài mất của chính mình. `privateDescription` chỉ dành cho chủ bài. |
-| `POST /items/:id/claim` | Gửi `note` để người nhặt đối chiếu, tùy chọn `contactPhone` và `lostPostId`. Cần liên kết đúng bài mất để tự chuyển sang `RECOVERED` sau bàn giao. |
-| `GET /claims`, `GET /claims/:id` | Xem các yêu cầu mình tham gia. |
+| `POST /items/:id/claim` | Gửi `note` để người nhặt đối chiếu và `answers` có một câu trả lời cho mỗi mục trong `questions` của bài. Tùy chọn `contactPhone`, `lostPostId` và `proofPhoto`. Cần liên kết đúng bài mất để tự chuyển sang `RECOVERED` sau bàn giao. |
+| `POST /claim-photos` | Tải ảnh minh chứng riêng, cùng định dạng với `/upload`. Gửi `data.proofPhoto` kèm claim. Chỉ người tải ảnh dùng được tên này. |
+| `GET /claims`, `GET /claims/:id` | Xem các yêu cầu mình tham gia. `hasPhoto` cho biết có ảnh minh chứng. |
+| `GET /claims/:id/photo` | Người gửi hoặc người nhặt nhận `url` để mở ảnh minh chứng trong 5 phút. |
 | `POST /claims/:id/accept`, `POST /claims/:id/reject` | Người nhặt duyệt hoặc từ chối. |
 | `POST /claims/:id/confirm`, `POST /claims/:id/reopen` | Mỗi bên xác nhận phần của mình hoặc báo giao thất bại. |
 | `GET /user/activities` | Trả `lostReports`, `foundPosts`, `matchedFoundPosts`, `matches` và `claims`. |
 | `POST /matches/:id/read`, `POST /matches/:id/dismiss` | Đánh dấu đã đọc hoặc bỏ qua một gợi ý. |
 
-Token truy cập có hạn tối đa 15 phút. Phiên có hạn 30 ngày hoặc một ngày nếu đăng nhập với `remember: false`. Mã qua email dùng một lần trong 15 phút. So với [api.md ban đầu](../api.md), phiên dùng token ngẫu nhiên, tạo bài nhặt trả trạng thái `OPEN` cùng `id` và `itemId`, tạo claim và tải ảnh đều trả HTTP `201`.
+**Thông tin bí mật của bài nhặt.** `secretFields` là mảng chọn từ `category`, `color`, `campus`, `building`, `room`, `foundAt`, `holdingStatus`, `image`. Giấu `campus` thì `building` cũng bị giấu. Người khác chỉ thấy tên các mục này, còn giá trị là chuỗi rỗng. Tìm kiếm, bộ lọc và gợi ý cũng bỏ qua chúng. Người nhặt và người có claim `ACCEPTED` hoặc `COMPLETED` xem được đầy đủ. Người nhặt tự so sánh các câu trả lời, server không chấm điểm.
+
+Token truy cập có hạn tối đa 15 phút. Phiên có hạn 30 ngày hoặc một ngày nếu đăng nhập với `remember: false`. Mã qua email gồm 6 chữ số, dùng một lần trong 15 phút. Mỗi tài khoản được nhập mã tối đa 5 lần trong 15 phút cho mỗi mục đích. So với [api.md ban đầu](../api.md), phiên dùng token ngẫu nhiên, tạo bài nhặt trả trạng thái `OPEN` cùng `id` và `itemId`, tạo claim và tải ảnh đều trả HTTP `201`.
 
 ## 6. Đọc mã theo thứ tự nào?
 
@@ -161,8 +175,8 @@ Token truy cập có hạn tối đa 15 phút. Phiên có hạn 30 ngày hoặc 
 | `401`, `403`, `409` | Kiểm tra lần lượt phiên đăng nhập, quyền hoặc xác minh email, và trạng thái hiện tại của bài hay claim. |
 | `413`, `415` | Kiểm tra dung lượng, định dạng và tên trường tải ảnh. |
 
-Đây là bản thử nghiệm một máy chủ. Ảnh trong `/uploads` **công khai với ai có URL**. Chỉ tải ảnh minh họa đã che thông tin nhạy cảm. Không đưa ảnh giấy tờ hay bằng chứng riêng lên đó. Bộ lọc kiểm tra định dạng khai báo và một số byte nhận dạng, chưa xử lý lại ảnh hay xóa thông tin EXIF.
+Đây là bản thử nghiệm một máy chủ. Ảnh trong `/uploads` **công khai với ai có URL**. Chỉ tải ảnh minh họa đã che thông tin nhạy cảm. Không đưa ảnh giấy tờ hay bằng chứng riêng lên đó. Ảnh minh chứng của yêu cầu nhận đồ nằm riêng trong `claim-photos/` và cần đường dẫn có chữ ký, hết hạn sau 5 phút. Trong 5 phút đó, ai có đường dẫn đều mở được ảnh. Bộ lọc kiểm tra định dạng khai báo và một số byte nhận dạng, chưa xử lý lại ảnh hay xóa thông tin EXIF.
 
-Khi đặt `NODE_ENV=production`, server yêu cầu `PUBLIC_BASE_URL` dùng HTTPS, xác minh email và một dịch vụ gửi thư. Có thể dùng [Resend](https://resend.com/docs/send-with-nodejs) với `RESEND_API_KEY` và `MAIL_FROM` thuộc tên miền đã xác minh. Cách khác là đặt `MAIL_WEBHOOK_URL` và `MAIL_WEBHOOK_TOKEN`. Webhook phải nhận `POST` qua HTTPS với `Authorization: Bearer <MAIL_WEBHOOK_TOKEN>` và nội dung JSON gồm `email`, `purpose` (`verify` hoặc `reset`) và `code`. Cần cấu hình HTTPS phía trước server, ổ đĩa lưu bền và sao lưu cả PostgreSQL lẫn ảnh. Không đưa `.env`, dữ liệu hoặc token vào Git. Bản này chưa triển khai công khai, chưa kết nối CAS của trường và chưa thử dịch vụ gửi thư thật.
+Khi đặt `NODE_ENV=production`, server yêu cầu `PUBLIC_BASE_URL` dùng HTTPS, xác minh email và một dịch vụ gửi thư. Có thể dùng Gmail như [mục 4](#4-cấu-hình-dữ-liệu-và-điện-thoại) hoặc [Resend](https://resend.com/docs/send-with-nodejs) với `RESEND_API_KEY` và `MAIL_FROM` thuộc tên miền đã xác minh. Cách khác là đặt `MAIL_WEBHOOK_URL` và `MAIL_WEBHOOK_TOKEN`. Webhook phải nhận `POST` qua HTTPS với `Authorization: Bearer <MAIL_WEBHOOK_TOKEN>` và nội dung JSON gồm `email`, `purpose` (`verify` hoặc `reset`) và `code`. Cần cấu hình HTTPS phía trước server, ổ đĩa lưu bền và sao lưu cả PostgreSQL lẫn ảnh. Không đưa `.env`, dữ liệu hoặc token vào Git. Bản này chưa triển khai công khai, chưa kết nối CAS của trường và chưa thử dịch vụ gửi thư thật.
 
 **Assignment 3.** Xem [ghi nhận hỗ trợ của AI](../AI_ASSISTANCE.md). Dùng bản này để học, đối chiếu và tự phát triển phần của mình. Mục 5 của đề yêu cầu ghi nhận đóng góp và không cho phép nộp sản phẩm do AI tạo toàn bộ hoặc phần lớn.

@@ -21,7 +21,7 @@ import { colors, radii, shadows } from '@/constants/theme';
 import { useAppState, useActivityRefresh } from '@/features/app-state/app-state-context';
 import { ClaimsList } from '@/features/claims/claims-list';
 import { ManagePost } from '@/features/posts/manage-post';
-import { formatDateTime } from '@/utils/date';
+import { formatPeriod } from '@/utils/date';
 
 type ActivityMode = 'LOST' | 'FOUND' | 'MATCH' | 'CLAIMS';
 
@@ -124,10 +124,10 @@ export default function ActivityScreen() {
                       <Text style={styles.locationText}>
                         ⌖ {report.possibleLocations ? report.possibleLocations.join(' · ') : ''}
                       </Text>
-                      <Text style={styles.dateText}>Mất lúc {formatDateTime(report.lostAt)}</Text>
+                      <Text style={styles.dateText}>Mất lúc {formatPeriod(report.lostAt, report.lostUntil)}</Text>
                       <View style={styles.activityFooter}>
                         <Text style={styles.matchCount}>{reportMatches.length} khớp tiềm năng</Text>
-                        <Text style={styles.openText}>Xem kết quả ›</Text>
+                        <Text style={styles.openText}>Xem bài và gợi ý ›</Text>
                       </View>
                     </Pressable>
                     {report.status === 'SEARCHING' && <ManagePost type="LOST" id={report.id} />}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet,
   Switch, Text, View, type TextInputProps,
@@ -23,6 +23,7 @@ export default function LoginScreen() {
   const [current, setPage] = useState<Page>('login');
   const page = auth.pendingEmail ? 'verify' : current;
   const [values, set] = useState(blank);
+  const editingStudentId = useRef(false);
   const [remember, setRemember] = useState(false);
   const [visible, show] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -98,7 +99,13 @@ export default function LoginScreen() {
         <FormTextInput
           value={values[key]} accessibilityLabel={label} placeholder={placeholder}
           autoCapitalize="none" autoCorrect={false} editable={!busy} {...extra}
-          onChangeText={value => set(v => ({ ...v, [key]: value }))}
+          onFocus={() => { if (key === 'studentId') editingStudentId.current = true; }}
+          onBlur={() => { if (key === 'studentId') editingStudentId.current = false; }}
+          onChangeText={value => {
+            // Phone autofill can write here while the user is in another field, such as email.
+            if (key === 'studentId' && !editingStudentId.current) return;
+            set(v => ({ ...v, [key]: value }));
+          }}
         />
       </FormField>
     );
@@ -130,7 +137,9 @@ export default function LoginScreen() {
               {page === 'login' && field('identifier', t.identifier, t.idPlaceholder, { autoComplete: 'username' })}
               {page === 'register' && <>
                 {field('name', t.fullName, t.namePlaceholder, { autoCapitalize: 'words', autoComplete: 'name' })}
-                {field('studentId', t.studentId, '2200001', { keyboardType: 'number-pad', maxLength: 12 })}
+                {field('studentId', t.studentId, '2200001', {
+                  keyboardType: 'number-pad', maxLength: 12, autoComplete: 'off',
+                })}
               </>}
               {(page === 'register' || page === 'forgot') &&
                 field('email', t.email, 'ten@hcmut.edu.vn', { keyboardType: 'email-address', autoComplete: 'email' })}
@@ -138,7 +147,7 @@ export default function LoginScreen() {
                 {auth.mailFailed && !message && <Text accessibilityRole="alert" style={styles.error}>
                   {language === 'vi' ? 'Chưa gửi được mã. Hãy thử gửi lại.' : 'Delivery failed. Please resend the code.'}
                 </Text>}
-                {field('code', page === 'verify' ? t.code : t.resetCode, t.pasteCode)}
+                {field('code', page === 'verify' ? t.code : t.resetCode, t.pasteCode, { keyboardType: 'number-pad' })}
                 <Text style={styles.note}>{t.codeHint}{__DEV__ ? ' ' + t.localHint : ''}</Text>
               </>}
               {(page === 'login' || choosingPassword) && <>

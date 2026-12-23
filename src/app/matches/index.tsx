@@ -6,6 +6,7 @@ import { AppHeader } from '@/components/app-header';
 import { MatchStatusBadge } from '@/components/status-badge';
 import { colors, radii, shadows } from '@/constants/theme';
 import { useAppState, useActivityRefresh } from '@/features/app-state/app-state-context';
+import { LostReportSummary } from '@/features/posts/lost-report-summary';
 import { formatRelativeTime } from '@/utils/date';
 
 export default function MatchesScreen() {
@@ -13,6 +14,7 @@ export default function MatchesScreen() {
   useActivityRefresh();
   const { currentUser, matchedFoundPosts: foundPosts, activityError, lostReports, markMatchRead, matches } = useAppState();
   const myReports = lostReports.filter((report) => report.ownerId === currentUser.id);
+  const opened = lostReportId ? myReports.find((report) => report.id === lostReportId) : undefined;
   const visibleReportIds = new Set(
     myReports
       .filter((report) => !lostReportId || report.id === lostReportId)
@@ -33,11 +35,12 @@ export default function MatchesScreen() {
     <SafeAreaView edges={['bottom']} style={styles.safeArea}>
       <AppHeader
         showBack
-        title="Khớp tiềm năng"
-        subtitle={lostReportId ? 'Kết quả cho một báo mất' : 'Thông báo trong ứng dụng'}
+        title={lostReportId ? 'Bài báo mất' : 'Khớp tiềm năng'}
+        subtitle={lostReportId ? 'Chi tiết và gợi ý' : 'Thông báo trong ứng dụng'}
       />
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        {opened && <LostReportSummary report={opened} />}
         <View style={styles.privacyBanner}>
           <Text style={styles.privacyIcon}>◆</Text>
           <View style={styles.flex}>

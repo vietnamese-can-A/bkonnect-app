@@ -9,6 +9,7 @@ type Store = { load(): Promise<Tokens | null>; save(tokens: Tokens | null): Prom
 type Options = {
   requiresAuth?: boolean; method?: string; body?: unknown; timeout?: number;
 };
+type Photo = Blob & { readonly name: string };
 export type Result<T> = {
   success: boolean; data?: T; message?: string; statusCode: number;
 };
@@ -119,19 +120,25 @@ export function createClient(base: string, storage: Store) {
     return { ...session.user, mailFailed: session.verificationSent === false };
   }
 
-  async function uploadPhoto(file: Blob & { readonly name: string }) {
+  async function sendPhoto<T>(path: string, file: Photo) {
     if (file.size > 10 * 1024 * 1024) throw new Error('Ảnh vượt quá 10 MiB. Hãy chọn ảnh nhỏ hơn.');
     const form = new FormData();
     form.append('file', file);
-    const result = await apiFetch<{ imageUrl: string }>('/upload', {
+    const result = await apiFetch<T>(path, {
       method: 'POST', body: form, timeout: 45000,
     });
     if (result.statusCode === 0) {
-      throw new Error('Không tải được ảnh lên. Hãy kiểm tra kết nối, chọn lại ảnh hoặc gỡ ảnh để đăng bài.');
+      throw new Error('Không tải được ảnh lên. Hãy kiểm tra kết nối, chọn lại ảnh hoặc gỡ ảnh rồi gửi.');
     }
-    if (!result.data?.imageUrl) throw new Error(result.message || 'Không thể tải ảnh lên.');
-    return result.data.imageUrl;
+    if (!result.data) throw new Error(result.message || 'Không thể tải ảnh lên.');
+    return result.data;
   }
+
+  // Anyone with the returned URL can open the photo of a post.
+  const uploadPhoto = async (file: Photo) => (await sendPhoto<{ imageUrl: string }>('/upload', file)).imageUrl;
+  // A claim photo has no public URL. Send the returned name with the claim.
+  const uploadClaimPhoto = async (file: Photo) =>
+    (await sendPhoto<{ proofPhoto: string }>('/claim-photos', file)).proofPhoto;
 
   async function restore() {
     if (!tokens) {
@@ -154,7 +161,7 @@ export function createClient(base: string, storage: Store) {
     }
   }
   return {
-    apiFetch, authenticate, uploadPhoto, restore, logout, clear,
+    apiFetch, authenticate, uploadPhoto, uploadClaimPhoto, restore, logout, clear,
     onExpired(listener: () => void) { onExpire = listener; },
     async code(action: 'verify-email' | 'resend-verification' | 'forgot-password' | 'reset-password', body: object) {
       await required('/auth/' + action, { method: 'POST', body, requiresAuth: false });

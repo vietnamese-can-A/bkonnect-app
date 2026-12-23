@@ -34,6 +34,20 @@ const master = {
   holdingStatuses: Object.entries(custody).map(([code, name]) => ({ code, name })),
 };
 
+// Details the finder may keep secret, with the response keys each one covers.
+const secretKeys = {
+  category: ['category', 'categoryCode'],
+  color: ['color'],
+  campus: ['campus', 'campusCode'],
+  building: ['building', 'buildingId'],
+  room: ['room', 'specificLocation'],
+  foundAt: ['foundAt'],
+  holdingStatus: ['holdingStatus', 'holdingStatusText', 'custody'],
+  image: ['imageUrl', 'imageUri'],
+};
+// A claimant describes these. Nobody but the finder can know who keeps the item or what the photo shows.
+const questionsFor = secretFields => secretFields.filter(field => !['holdingStatus', 'image'].includes(field));
+
 function normalize(value) {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/đ/g, 'd')
     .replace(/[^a-z0-9]+/g, ' ').trim();
@@ -65,9 +79,12 @@ const editable = ['title', 'description', 'color', 'foundAt', 'categoryCode', 'c
   'campus', 'buildingId', 'building', 'room', 'specificLocation', 'holdingStatus', 'custody', 'imageUrl', 'imageUri'];
 
 function validate(input, previous = {}) {
-  fields(input, editable);
+  fields(input, [...editable, 'secretFields', 'secretDescription']);
   requireThat(Object.keys(input).length, 400, 'Cần dữ liệu bài nhặt.');
-  for (const [key, value] of Object.entries(input)) {
+  const { secretFields: requested = previous.secretFields ?? [], ...texts } = input;
+  requireThat(Array.isArray(requested) && requested.every(field => typeof field === 'string' && Object.hasOwn(secretKeys, field)),
+    400, 'Danh sách thông tin bí mật không hợp lệ.');
+  for (const [key, value] of Object.entries(texts)) {
     requireThat(typeof value === 'string' && value.length <= 2000, 400, 'Giá trị không hợp lệ: ' + key);
   }
   const title = text(input.title ?? previous.title, 'title');
@@ -90,6 +107,13 @@ function validate(input, previous = {}) {
   requireThat(Number.isFinite(Date.parse(foundAt)), 400, 'Thời điểm nhặt không hợp lệ.');
   const color = (input.color ?? previous.color ?? '').trim();
   const description = (input.description ?? previous.description ?? '').trim();
+  const secret = new Set(requested);
+  // Most buildings exist on one campus only, so a public building would give the campus away.
+  if (secret.has('campus')) secret.add('building');
+  // An empty detail has nothing to hide or to ask about.
+  if (!color) secret.delete('color');
+  if (!imageUrl) secret.delete('image');
+  const open = (field, value) => secret.has(field) ? '' : value;
   const listed = building.buildingId.startsWith('bld_');
   const result = {
     title, color, description, room,
@@ -100,12 +124,17 @@ function validate(input, previous = {}) {
     found_at: new Date(foundAt).toISOString(),
     image_url: imageUrl || null,
     holding_status: holdingStatus,
+    secret_fields: Object.keys(secretKeys).filter(field => secret.has(field)),
+    secret_description: (input.secretDescription ?? previous.secretDescription ?? '').trim(),
   };
   // Normalize on each write so searches do not have to load the entire feed into JS.
-  result.search_text = normalize([title, description, building.building, room, color, category.name].join(' '));
+  // Secret details stay out, or a search could be used to guess them.
+  result.search_text = normalize([title, description, open('building', building.building), open('room', room),
+    open('color', color), open('category', category.name)].join(' '));
   return result;
 }
 
+// The whole post. Only for its finder and for the claimant the finder accepted.
 function toItem(row) {
   const category = categories.find(option => option.code === row.category_code);
   const campus = campuses.find(option => option.code === row.campus_code);
@@ -118,7 +147,16 @@ function toItem(row) {
     category: category.name, categoryCode: category.code, campus: campus.name, campusCode: campus.code,
     buildingId: row.building_id ?? building, building, room: row.room, specificLocation: row.room,
     holdingStatus: row.holding_status, holdingStatusText, custody: holdingStatusText, imageUrl, imageUri: imageUrl,
+    secretFields: row.secret_fields, questions: questionsFor(row.secret_fields),
+    hasSecretDescription: row.secret_description !== '', secretDescription: row.secret_description,
   };
+}
+// What everyone else sees: which details are secret, never their values.
+function toPublicItem(row) {
+  const item = toItem(row);
+  delete item.secretDescription;
+  for (const key of item.secretFields.flatMap(field => secretKeys[field])) item[key] = '';
+  return item;
 }
 async function listFound(db, finderId) {
   const { rows } = await db.query(`SELECT * FROM found_posts WHERE finder_id = $1 AND status <> 'DELETED'
@@ -131,7 +169,7 @@ const available = `status = 'OPEN' AND NOT EXISTS (
 )`;
 async function listOpen(db) {
   const { rows } = await db.query('SELECT * FROM found_posts WHERE ' + available + ' ORDER BY created_at DESC, id');
-  return rows.map(toItem);
+  return rows.map(toPublicItem);
 }
 async function feed(db, query) {
   function filter(key) {
@@ -151,19 +189,22 @@ async function feed(db, query) {
   const where = [available];
   const args = [];
   const param = value => '$' + args.push(value);
+  // Filtering by a secret detail must not reveal it, so those posts drop out.
+  const isPublic = field => 'NOT secret_fields @> ARRAY[' + param(field) + ']';
   if (campus) {
     requireThat(site, 400, 'Cơ sở không hợp lệ.');
-    where.push('campus_code = ' + param(site.code));
+    where.push('campus_code = ' + param(site.code), isPublic('campus'));
   }
   if (category) {
     const code = categoryCodeFor(category);
     requireThat(code, 400, 'Danh mục không hợp lệ.');
-    where.push('category_code = ' + param(code));
+    where.push('category_code = ' + param(code), isPublic('category'));
   }
   if (building) {
     const listed = listedBuildings(site ? [site] : campuses, building).map(row => row.buildingId);
     requireThat(listed.length || !/^bld_/i.test(building), 400, 'Mã tòa nhà không thuộc cơ sở.');
-    where.push(listed.length ? 'building_id = ANY(' + param(listed) + ')' : 'building_name = ' + param(building));
+    where.push(listed.length ? 'building_id = ANY(' + param(listed) + ')' : 'building_name = ' + param(building),
+      isPublic('building'));
   }
   if (search) where.push('strpos(search_text, ' + param(search) + ') > 0');
   const from = ' FROM found_posts WHERE ' + where.join(' AND ');
@@ -173,18 +214,19 @@ async function feed(db, query) {
   const order = query.sort === 'oldest' ? 'created_at ASC, id' : 'created_at DESC, id';
   const { rows } = await db.query('SELECT *' + from + ' ORDER BY ' + order + ' LIMIT ' + param(Number(limit)) +
     ' OFFSET ' + param((currentPage - 1) * Number(limit)), args);
-  const items = rows.map(toItem);
+  const items = rows.map(toPublicItem);
   return { items, pagination: { currentPage, totalPages, totalItems, hasNextPage: currentPage < totalPages } };
 }
 
 function installItems(api, db) {
-  async function get(client, id, lock = '') {
+  async function find(client, id, lock = '') {
     const { rows: [row] } = isId(id)
       ? await client.query("SELECT * FROM found_posts WHERE id = $1 AND status <> 'DELETED'" + lock, [id])
       : { rows: [] };
     requireThat(row, 404, 'Không tìm thấy bài nhặt.');
-    return toItem(row);
+    return row;
   }
+  const get = async (client, id, lock) => toItem(await find(client, id, lock));
   function mutate(req, action) {
     return transaction(db, async client => {
       const item = await get(client, req.params.id, ' FOR UPDATE');
@@ -208,7 +250,10 @@ function installItems(api, db) {
   api.get('/master-data', (req, res) => ok(res, master));
   api.get('/items/feed', async (req, res) => ok(res, await feed(db, req.query)));
   api.get('/items/:id', async (req, res) => {
-    const item = await get(db, req.params.id);
+    const row = await find(db, req.params.id);
+    const { rowCount: trusted } = await db.query(`SELECT 1 FROM claims
+      WHERE found_post_id = $1 AND claimant_id = $2 AND status IN ('ACCEPTED','COMPLETED')`, [row.id, req.user.id]);
+    const item = row.finder_id === req.user.id || trusted ? toItem(row) : toPublicItem(row);
     const { rows: [finder] } = await db.query('SELECT full_name, student_id FROM users WHERE id = $1', [item.finderId]);
     item.finder = { userId: item.finderId, fullName: finder.full_name,
       maskedStudentId: finder.student_id.slice(0, 3) + '****' };
@@ -228,4 +273,4 @@ function installItems(api, db) {
   });
 }
 
-module.exports = { installItems, listFound, listOpen, toItem, categoryCodeFor, lookup, categories, campuses, master };
+module.exports = { installItems, listFound, listOpen, toItem, questionsFor, custody, categoryCodeFor, lookup, categories, campuses, master };

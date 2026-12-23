@@ -5,8 +5,10 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { PrimaryButton } from '@/components/primary-button';
 import { colors, radii } from '@/constants/theme';
 import { useAppState } from '@/features/app-state/app-state-context';
+import { ProofPhoto } from '@/features/claims/proof-photo';
+import { secretLabels, secretValue } from '@/features/posts/secret-fields';
 import { apiFetch } from '@/services/apiService';
-import type { Claim } from '@/types/domain';
+import type { Claim, FoundPost, SecretField } from '@/types/domain';
 import { formatDateTime } from '@/utils/date';
 
 type Action = 'accept' | 'reject' | 'confirm' | 'reopen';
@@ -18,8 +20,37 @@ const states = {
   REJECTED: { label: 'Đã từ chối', color: colors.textMuted, priority: 2 },
 };
 
-function ClaimCard({ claim, reserved, showItem, onChanged }: {
+const shortId = (claim: Claim) => '#' + claim.id.slice(-6).toUpperCase();
+
+// Every pending answer next to the finder's own value, one secret detail at a time.
+function CompareClaims({ post, claims }: { post: FoundPost; claims: Claim[] }) {
+  const rows = (post.questions ?? []).map(field => ({
+    label: secretLabels[field], mine: secretValue(post, field), read: (claim: Claim) => claim.answers?.[field],
+  }));
+  rows.push({ label: 'Mô tả', mine: post.secretDescription || '', read: claim => claim.note });
+  rows.push({ label: 'Ảnh minh chứng', mine: '', read: claim => claim.hasPhoto ? 'Có, xem trong yêu cầu bên dưới' : 'Không có' });
+  return (
+    <View style={styles.card}>
+      <Text style={styles.title}>So sánh {claims.length} yêu cầu</Text>
+      <Text style={styles.caption}>Bạn là người quyết định ai mô tả đúng hơn. App không tự chấm điểm.</Text>
+      {rows.map(row => (
+        <View key={row.label} style={styles.proof}>
+          <Text style={styles.eyebrow}>{row.label.toUpperCase()}</Text>
+          {!!row.mine && <Text style={styles.mine}>Bạn ghi: {row.mine}</Text>}
+          {claims.map(claim => (
+            <Text key={claim.id} style={styles.note}>
+              <Text style={styles.code}>{shortId(claim)}</Text>  {row.read(claim) || 'Chưa trả lời'}
+            </Text>
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function ClaimCard({ claim, post, reserved, showItem, onChanged }: {
   claim: Claim;
+  post?: FoundPost;
   reserved: boolean;
   showItem: boolean;
   onChanged: () => Promise<void>;
@@ -66,7 +97,9 @@ function ClaimCard({ claim, reserved, showItem, onChanged }: {
     <View style={styles.card}>
       <View style={styles.row}>
         <Text style={styles.eyebrow}>{finder ? 'YÊU CẦU ĐẾN' : 'YÊU CẦU ĐÃ GỬI'}</Text>
-        <Text style={[styles.status, { color: status.color }]}>{status.label}</Text>
+        <Text style={[styles.status, { color: status.color }]}>
+          {claim.status === 'PENDING' && !finder ? 'Đã gửi · ' : ''}{status.label}
+        </Text>
       </View>
       {showItem && (
         <Pressable
@@ -77,11 +110,31 @@ function ClaimCard({ claim, reserved, showItem, onChanged }: {
           <Text style={styles.arrow}>›</Text>
         </Pressable>
       )}
-      <Text style={styles.caption}>{formatDateTime(claim.createdAt)} · #{claim.id.slice(-6).toUpperCase()}</Text>
+      <Text style={styles.caption}>{formatDateTime(claim.createdAt)} · {shortId(claim)}</Text>
       <View style={styles.proof}>
         <Text style={styles.eyebrow}>BẰNG CHỨNG RIÊNG</Text>
+        {(Object.entries(claim.answers ?? {}) as [SecretField, string][]).map(([field, answer]) => (
+          <View key={field}>
+            <Text selectable style={styles.note}>
+              <Text style={styles.code}>{secretLabels[field]}:</Text> {answer}
+            </Text>
+            {finder && post && <Text style={styles.mine}>Bạn ghi: {secretValue(post, field)}</Text>}
+          </View>
+        ))}
         <Text selectable style={styles.note}>{claim.note}</Text>
+        {finder && !!post?.secretDescription && (
+          <Text style={styles.mine}>Mô tả bí mật của bạn: {post.secretDescription}</Text>
+        )}
+        {claim.hasPhoto && <ProofPhoto claimId={claim.id} />}
       </View>
+      {accepted && !finder && !!claim.custody && (
+        <View style={styles.contact}>
+          <Text style={styles.eyebrow}>NƠI GIỮ ĐỒ</Text>
+          {/* The label is written from the finder's side: "Tôi đang tự giữ". */}
+          <Text style={styles.contactValue}>{claim.custody.replace('Tôi đang', 'Người nhặt đang')}</Text>
+          <Text style={styles.caption}>Mở trang vật phẩm để xem các thông tin người nhặt đã giữ kín.</Text>
+        </View>
+      )}
       {accepted && contact && (
         <View style={styles.contact}>
           <Text style={styles.eyebrow}>{finder ? 'LIÊN HỆ NGƯỜI NHẬN' : 'LIÊN HỆ NGƯỜI NHẶT'}</Text>
@@ -135,12 +188,15 @@ export function ClaimsList({ itemId, onChanged }: {
   itemId?: string;
   onChanged?: () => Promise<void>;
 } = {}) {
-  const { claims, currentUser, refreshActivities } = useAppState();
+  const { claims, currentUser, foundPosts, refreshActivities } = useAppState();
   const visible = claims.filter(claim =>
     (!itemId || claim.foundPostId === itemId) &&
     (claim.claimantId === currentUser.id || claim.finderId === currentUser.id)
   );
   const reserved = new Set(visible.filter(c => c.status === 'ACCEPTED').map(c => c.foundPostId));
+  // Only the finder's own posts are in foundPosts, so nobody else gets the comparison.
+  const post = itemId ? foundPosts.find(item => item.id === itemId) : undefined;
+  const pending = visible.filter(claim => claim.status === 'PENDING');
   if (!visible.length) {
     return itemId ? null : (
       <View style={styles.card}>
@@ -151,10 +207,12 @@ export function ClaimsList({ itemId, onChanged }: {
   }
   return (
     <View style={styles.stack}>
+      {post && pending.length > 1 && <CompareClaims post={post} claims={pending} />}
       {visible.sort((a, b) => states[a.status].priority - states[b.status].priority).map(claim => (
         <ClaimCard
           key={claim.id + claim.status + Number(claim.handedOver) + Number(claim.received)}
           claim={claim}
+          post={foundPosts.find(item => item.id === claim.foundPostId)}
           reserved={reserved.has(claim.foundPostId)}
           showItem={!itemId}
           onChanged={onChanged ?? refreshActivities}
@@ -177,6 +235,8 @@ const styles = StyleSheet.create({
   caption: { color: colors.textMuted, fontSize: 13, lineHeight: 19 },
   proof: { backgroundColor: colors.backgroundCool, padding: 12, gap: 6, borderRadius: radii.medium },
   note: { color: colors.text, fontSize: 14, lineHeight: 21 },
+  mine: { color: colors.success, fontSize: 13, lineHeight: 19, fontWeight: '700' },
+  code: { color: colors.indigoDark, fontWeight: '800' },
   contact: { backgroundColor: colors.blueSoft, gap: 6, padding: 12, borderRadius: radii.medium },
   contactValue: { color: colors.blueDark, fontSize: 16, fontWeight: '800' },
   actions: { gap: 8 },

@@ -4,6 +4,7 @@
     "preview": {
       "distribution": "internal",
       "environment": "preview",
+      "env": { "EXPO_PUBLIC_API_URL": "https://bkonnect-558129.azurewebsites.net/api/v1" },
       "android": { "buildType": "apk" }
     },
     "production": {

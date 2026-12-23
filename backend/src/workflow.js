@@ -1,10 +1,10 @@
 const { listLost } = require('./modules/lost-posts/lost-post.repository');
 const { lostService } = require('./modules/lost-posts/lost-post.service');
-const { listClaims, getClaim } = require('./modules/claims/claim.repository');
+const { listClaims, getClaim, getClaimPhoto } = require('./modules/claims/claim.repository');
 const { createClaim, decide } = require('./modules/claims/claim.service');
 const { handover } = require('./modules/handover/handover.service');
 
-function installWorkflow(api, db) {
+function installWorkflow(api, db, photos) {
   const lost = lostService(db);
   const ok = async (res, data, status = 200) => {
     const value = await data;
@@ -21,9 +21,13 @@ function installWorkflow(api, db) {
   });
   api.post('/lost-posts/:id/close', (req, res) => ok(res, lost.close(req.user.id, req.params.id)));
 
-  api.post('/items/:id/claim', (req, res) => ok(res, createClaim(db, req.user.id, req.params.id, req.body), 201));
+  api.post('/items/:id/claim', (req, res) => ok(res, createClaim(db, req.user.id, req.params.id, req.body, photos), 201));
   api.get('/claims', (req, res) => ok(res, listClaims(db, req.user.id)));
   api.get('/claims/:id', (req, res) => ok(res, getClaim(db, req.user.id, req.params.id)));
+  api.get('/claims/:id/photo', async (req, res) => {
+    const { claimantId, name } = await getClaimPhoto(db, req.user.id, req.params.id);
+    await ok(res, { url: photos.link(claimantId, name) });
+  });
   for (const decision of ['accept', 'reject']) {
     api.post('/claims/:id/' + decision, (req, res) => ok(res, decide(db, req.user.id, req.params.id, decision)));
   }

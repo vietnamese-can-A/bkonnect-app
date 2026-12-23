@@ -102,5 +102,6 @@ test('a lost report keeps the uploaded photo URL and bytes, including after toke
   assert.equal(saved.data.imageUri, imageUri);
   const response = await fetch(new URL(new URL(imageUri).pathname, f.base));
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
+  assert.match(await client.uploadClaimPhoto(photo), /^[0-9a-f-]{36}\.png$/);
   await assert.rejects(client.uploadPhoto(new File(['bad image'], 'bad.png', { type: 'image/png' })), /PNG hoặc JPEG/);
 });

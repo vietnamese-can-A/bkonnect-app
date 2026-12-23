@@ -36,6 +36,11 @@ export type LostReport = {
   createdAt: string;
 };
 
+// Details of a found post that its finder may keep secret.
+export type SecretField =
+  | 'category' | 'color' | 'campus' | 'building' | 'room' | 'foundAt' | 'holdingStatus' | 'image';
+
+// A secret detail is an empty string for everyone but the finder and the accepted claimant.
 export type FoundPost = {
   id: string;
   finderId: string;
@@ -57,6 +62,10 @@ export type FoundPost = {
   imageUri?: string;
   imageKey?: DemoImageKey;
   custody: string;
+  secretFields?: SecretField[];
+  questions?: SecretField[];
+  hasSecretDescription?: boolean;
+  secretDescription?: string;
   status: FoundPostStatus;
   createdAt: string;
 };
@@ -80,6 +89,9 @@ export type Claim = {
   claimantId: string;
   finderId: string;
   note: string;
+  answers?: Partial<Record<SecretField, string>>;
+  custody?: string;
+  hasPhoto?: boolean;
   status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'COMPLETED' | 'FAILED';
   handedOver: boolean;
   received: boolean;

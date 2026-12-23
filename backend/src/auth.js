@@ -1,5 +1,5 @@
 const { Buffer } = require('node:buffer');
-const { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } = require('node:crypto');
+const { createHash, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } = require('node:crypto');
 const { promisify } = require('node:util');
 const { transaction } = require('./transaction');
 const { requireThat, fields, text } = require('./validation');
@@ -9,6 +9,8 @@ const minute = 60_000;
 const day = 1440 * minute;
 const codePurposes = { verify: 'EMAIL_VERIFY', reset: 'PASSWORD_RESET' };
 const digest = value => createHash('sha256').update(value).digest('hex');
+// Six digits repeat between users, so the stored hash also covers the user and purpose.
+const codeDigest = (userId, purpose, code) => digest(purpose + ':' + userId + ':' + code);
 const token = () => randomBytes(32).toString('base64url');
 const ok = (res, data, status = 200) => res.status(status).json({ success: true, data });
 
@@ -34,24 +36,55 @@ function profile(user) {
     verified: user.email_verified, role: user.role };
 }
 
+function codeEmail({ purpose, code }) {
+  const subject = purpose === 'verify' ? 'Xác minh email BKonnect' : 'Đặt lại mật khẩu BKonnect';
+  return { subject, text: subject + '\n\nMã dùng một lần của bạn là ' + code +
+    '\n\nMã có hiệu lực 15 phút. Không chia sẻ mã. Nếu không yêu cầu, hãy bỏ qua email này.' };
+}
+
+function createGmailSender(user, appPassword, createTransport) {
+  // Google shows the app password in groups of four, so accept it pasted with spaces.
+  const pass = appPassword?.replace(/\s/g, '');
+  if (!/^[^\s@]+@[^\s@]+$/.test(user || '') || pass?.length !== 16) {
+    throw new Error('Gmail cần GMAIL_USER là địa chỉ Gmail đầy đủ và GMAIL_APP_PASSWORD là mật khẩu ứng dụng 16 ký tự.');
+  }
+  // The app gives up after 15 seconds, so fail well before the library defaults of minutes.
+  const transport = createTransport({
+    host: 'smtp.gmail.com', port: 465, secure: true, auth: { user, pass },
+    dnsTimeout: 5000, connectionTimeout: 5000, greetingTimeout: 5000, socketTimeout: 8000,
+  });
+  return async ({ email, code, purpose }) => {
+    try {
+      await transport.sendMail({ from: { name: 'BKonnect', address: user }, to: email, ...codeEmail({ purpose, code }) });
+    } catch (err) {
+      // Log the error code only: the full error can contain the address and the server's reply.
+      console.error(err.code === 'EAUTH'
+        ? 'Gmail từ chối đăng nhập. Kiểm tra GMAIL_USER và GMAIL_APP_PASSWORD trong backend/.env.'
+        : 'Gmail không gửi được thư. Mã lỗi: ' + (err.code || err.name));
+      throw err;
+    }
+  };
+}
+
 // No delivery destination is accepted from the client. Codes never appear in HTTP responses.
-function createCodeSender(env = process.env, sendRequest = fetch) {
+function createCodeSender(env = process.env, sendRequest = fetch,
+  createTransport = options => require('nodemailer').createTransport(options)) {
   const { MAIL_WEBHOOK_URL: url, MAIL_WEBHOOK_TOKEN: key } = env;
   const { RESEND_API_KEY: apiKey, MAIL_FROM: from } = env;
+  const { GMAIL_USER: gmailUser, GMAIL_APP_PASSWORD: gmailPassword } = env;
+  if (gmailUser || gmailPassword) {
+    if (apiKey || from || url || key) throw new Error('Chỉ cấu hình một dịch vụ gửi thư: Gmail, Resend hoặc webhook.');
+    return createGmailSender(gmailUser, gmailPassword, createTransport);
+  }
   if (apiKey || from) {
     if (!apiKey || !from || url || key) {
       throw new Error('Cấu hình một dịch vụ gửi thư. Resend cần RESEND_API_KEY và MAIL_FROM.');
     }
     return async ({ email, code, purpose }) => {
-      const title = purpose === 'verify' ? 'Xác minh email BKonnect' : 'Đặt lại mật khẩu BKonnect';
       const response = await sendRequest('https://api.resend.com/emails', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
         headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          from, to: [email], subject: title,
-          text: title + '\n\nMã dùng một lần của bạn là ' + code +
-            '\n\nMã có hiệu lực 15 phút. Không chia sẻ mã. Nếu không yêu cầu, hãy bỏ qua email này.',
-        }),
+        body: JSON.stringify({ from, to: [email], ...codeEmail({ purpose, code }) }),
       });
       await response.body?.cancel();
       if (!response.ok) throw new Error('Mail delivery failed');
@@ -129,8 +162,8 @@ function installAuth(api, db, { requireVerifiedEmail = false, onCode } = {}) {
   }
 
   async function deliver(user, purpose) {
-    const code = randomBytes(16).toString('hex');
-    const hash = digest(code);
+    const code = String(randomInt(1_000_000)).padStart(6, '0');
+    const hash = codeDigest(user.id, purpose, code);
     await db.query(`INSERT INTO auth_tokens (token_hash, user_id, purpose, expires_at)
       VALUES ($1, $2, $3, now() + interval '15 minutes')
       ON CONFLICT (user_id, purpose) WHERE purpose IN ('PASSWORD_RESET', 'EMAIL_VERIFY')
@@ -146,11 +179,14 @@ function installAuth(api, db, { requireVerifiedEmail = false, onCode } = {}) {
     return true;
   }
 
+  // Six digits can be guessed, so cap tries per account. Requesting a new code does not reset the cap.
+  const limitCodeTries = (purpose, email) => limit('code:' + purpose + ':' + email, 5);
+
   async function consumeCode(client, email, purpose, code) {
-    const used = await one(client, `DELETE FROM auth_tokens t USING users u
-      WHERE u.id = t.user_id AND lower(u.email) = $1 AND t.purpose = $2 AND t.token_hash = $3
-        AND t.expires_at > now() AND t.revoked_at IS NULL
-      RETURNING t.user_id`, [email, codePurposes[purpose], digest(code)]);
+    const user = await findEmail(client, email);
+    const used = user && await one(client, `DELETE FROM auth_tokens
+      WHERE user_id = $1 AND purpose = $2 AND token_hash = $3 AND expires_at > now() AND revoked_at IS NULL
+      RETURNING user_id`, [user.id, codePurposes[purpose], codeDigest(user.id, purpose, code)]);
     requireThat(used, 400, 'Mã không hợp lệ hoặc đã hết hạn.');
     return used.user_id;
   }
@@ -239,6 +275,7 @@ function installAuth(api, db, { requireVerifiedEmail = false, onCode } = {}) {
     fields(req.body, ['email', 'code']);
     const email = emailOf(req.body.email);
     const code = text(req.body.code, 'code');
+    limitCodeTries('verify', email);
     await transaction(db, async client => {
       const userId = await consumeCode(client, email, 'verify', code);
       await client.query('UPDATE users SET email_verified = true WHERE id = $1', [userId]);
@@ -251,6 +288,8 @@ function installAuth(api, db, { requireVerifiedEmail = false, onCode } = {}) {
     fields(req.body, ['email', 'code', 'password']);
     const email = emailOf(req.body.email);
     const code = text(req.body.code, 'code');
+    checkPassword(req.body.password);
+    limitCodeTries('reset', email);
     const hash = await hashPassword(req.body.password);
     await transaction(db, async client => {
       const userId = await consumeCode(client, email, 'reset', code);

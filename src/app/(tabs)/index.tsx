@@ -144,6 +144,7 @@ export default function HomeScreen() {
 
           <FormTextInput accessibilityLabel="Tìm đồ" placeholder="Tìm tên đồ, màu sắc, địa điểm…" value={text}
             returnKeyType="search" onChangeText={setText} onSubmitEditing={() => setSearch(text.trim())} />
+          <Text style={styles.filterLabel}>Cơ sở</Text>
           <View style={styles.campusContainer}>
             {campusOptions.map((item) => {
               const active = campus === item;
@@ -161,6 +162,8 @@ export default function HomeScreen() {
           </View>
 
           {site && (
+          <>
+          <Text style={styles.filterLabel}>Tòa nhà</Text>
           <ScrollView contentContainerStyle={styles.chipsRow} horizontal showsHorizontalScrollIndicator={false}>
             {availableBuildings.map((item) => {
               const active = building === item;
@@ -174,8 +177,9 @@ export default function HomeScreen() {
               );
             })}
           </ScrollView>
-
+          </>
           )}
+          <Text style={styles.filterLabel}>Loại đồ</Text>
           <ScrollView contentContainerStyle={styles.chipsRow} horizontal showsHorizontalScrollIndicator={false}>
             {categoryFilters.map((item) => {
               const active = category === item;
@@ -316,6 +320,9 @@ const styles = StyleSheet.create({
   },
   reportLostButtonIcon: { color: colors.white, fontSize: 15, fontWeight: '900' },
   reportLostButtonText: { color: colors.white, fontSize: 13, fontWeight: '800' },
+
+  // The content gap is 14. Pull each label closer to the filter it names.
+  filterLabel: { color: colors.textMuted, fontSize: 12, fontWeight: '700', marginBottom: -8 },
 
   /* Campus Selector */
   campusContainer: {

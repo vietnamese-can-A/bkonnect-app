@@ -13,6 +13,10 @@ export function formatRelativeTime(createdAt: string) {
   return `${Math.floor(elapsedHours / 24)} ngày trước`;
 }
 
+export function formatPeriod(start: string, end?: string) {
+  return end ? formatDateTime(start) + ' đến ' + formatDateTime(end) : formatDateTime(start);
+}
+
 export function formatDateTime(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return 'Không rõ thời gian';

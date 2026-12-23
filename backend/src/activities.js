@@ -29,7 +29,7 @@ function scorePair(lost, item) {
     return key.length >= 2 && !/^co so [12]$/.test(key) && location.includes(' ' + key + ' ');
   })) {
     score += 2;
-    reasons.push('Cùng khu vực ' + item.building);
+    reasons.push('Cùng khu vực ' + (item.building || item.campus));
   }
   const hour = 3600000;
   const found = Date.parse(item.foundAt);
@@ -47,6 +47,7 @@ function scorePair(lost, item) {
   return { score, reasons };
 }
 
+// Open posts arrive here without their secret details, so scores and reasons cannot reveal them.
 // Recompute candidates from current posts. The matches table only holds pairs the owner read or dismissed.
 async function activities(db, userId) {
   const [lostReports, foundPosts, claims, stored] = await Promise.all([

@@ -38,11 +38,11 @@ npm start
 ## Đăng ký và thử hai tài khoản
 
 1. Bấm **Tạo tài khoản**. Dùng họ tên, MSSV 6–12 chữ số, email thử đuôi `@hcmut.edu.vn` và mật khẩu BKonnect riêng 8–128 ký tự. Với cấu hình local, ví dụ `test-an01@hcmut.edu.vn` và `2400101`. Không dùng email ví dụ với nhà cung cấp gửi thư thật.
-2. Xem dòng **[local mail]** trong cửa sổ 1. Dán mã sau chữ `verify` vào app. Mã mới nhất có hiệu lực 15 phút và dùng một lần. Nếu tài khoản chưa xác minh, đăng nhập lại và bấm **Gửi lại mã**. Mặc định không có email gửi ra ngoài.
+2. Xem dòng **[local mail]** trong cửa sổ 1. Dán mã sau chữ `verify` vào app. Mã mới nhất có hiệu lực 15 phút và dùng một lần. Nếu tài khoản chưa xác minh, đăng nhập lại và bấm **Gửi lại mã**. Mặc định không có email gửi ra ngoài. Muốn nhận email thật, xem [cách gửi bằng Gmail](backend/README.md#4-cấu-hình-dữ-liệu-và-điện-thoại).
 3. Đăng xuất ở **Cá nhân**, sau đó đăng nhập bằng email hoặc MSSV. **Quên mật khẩu?** gửi mã có nhãn `reset`. Đặt lại mật khẩu sẽ thu hồi các phiên cũ. Chỉ tùy chọn ghi nhớ trên thiết bị di động mới lưu phiên vào SecureStore.
 4. Dùng hai tab hoặc hai thiết bị. A báo mất ví ở H1, B đăng bài nhặt ví cùng danh mục và địa điểm. Ở tab A chọn **Hoạt động → Khớp → Làm mới hoạt động**, mở gợi ý, kiểm tra bài mất liên kết và gửi đặc điểm riêng. Có thể tìm bằng từ khóa trên trang chủ.
 5. B mở **Hoạt động → Yêu cầu**, làm mới, kiểm tra bằng chứng và chấp nhận. Kiểm tra liên hệ sau khi chấp nhận. B xác nhận đã giao, A làm mới và xác nhận đã nhận. Sau cùng, bài nhặt đã trả và bài mất đã tìm lại. Nếu giao thất bại, chọn **Giao không thành công** khi đang bàn giao.
-6. Thử chỉnh sửa, đóng hoặc xóa một bài khác ở **Hoạt động**. Bài đang được giữ chỗ sẽ khóa thao tác sửa. Ảnh minh họa có URL truy cập công khai. Chỉ dùng ảnh đã che dữ liệu nhạy cảm. Bằng chứng gửi riêng dưới dạng văn bản.
+6. Thử chỉnh sửa, đóng hoặc xóa một bài khác ở **Hoạt động**. Bài đang được giữ chỗ sẽ khóa thao tác sửa. Ảnh minh họa có URL truy cập công khai. Chỉ dùng ảnh đã che dữ liệu nhạy cảm. Bằng chứng gửi riêng gồm mô tả và ảnh tùy chọn, chỉ người gửi và người nhặt mở được.
 
 ## Đọc và kiểm tra mã
 
@@ -65,7 +65,7 @@ npm --prefix backend run build
 
 ## Trước khi phát hành
 
-- **Backend** · Đưa API lên máy chủ có HTTPS và đĩa lưu bền. Cấu hình `NODE_ENV=production`, `PUBLIC_BASE_URL`, `HOST`, `PORT`, `DATA_DIR` và dịch vụ gửi mã thật như [hướng dẫn backend](backend/README.md). Dùng Resend hoặc webhook riêng. Đặt `WEB_ORIGINS` nếu phục vụ web. Không gửi mật khẩu BKonnect đến hệ thống trường.
+- **Backend** · Đưa API lên máy chủ có HTTPS và đĩa lưu bền. Cấu hình `NODE_ENV=production`, `PUBLIC_BASE_URL`, `HOST`, `PORT`, `DATA_DIR` và dịch vụ gửi mã thật như [hướng dẫn backend](backend/README.md). Dùng Gmail, Resend hoặc webhook riêng. Đặt `WEB_ORIGINS` nếu phục vụ web. Không gửi mật khẩu BKonnect đến hệ thống trường.
 - **Android** · [eas.json](eas.json) có profile preview tạo APK. Kiểm tra mã ứng dụng `app.bkonnect.mobile` trong app.json trước khi ký. Chọn đúng tài khoản và dự án EAS của nhóm. Đặt `EXPO_PUBLIC_API_URL` trỏ đến API HTTPS thật trong môi trường EAS preview. Chạy `npx eas-cli@latest build --platform android --profile preview` khi sẵn sàng gửi source lên EAS. Cần thử APK trên Android 13 và kiểm tra đăng ký, phiên, mất mạng, chọn ảnh, quay lại app và bàn giao trước khi chia sẻ.
 - **Theo dõi** · Endpoint `/metrics` mặc định tắt. Để bật, cấp biến bí mật `METRICS_TOKEN` dài ít nhất 32 ký tự cho server. Dùng [cấu hình Prometheus mẫu](backend/prometheus.example.yml) và tệp chứa cùng giá trị token. Chỉ cho phép máy giám sát truy cập. Dùng HTTPS nếu thu thập từ xa. Số yêu cầu ở từng trạng thái nằm trong `bkonnect_claims`. Đánh giá tỷ lệ trả thành công bằng số COMPLETED trên tổng yêu cầu trong cùng tập dữ liệu. So sánh số phản hồi 5xx với tổng phản hồi từ `bkonnect_api_requests_total`. Bộ đếm HTTP bắt đầu lại khi server khởi động lại. Đây là số liệu phía server, chưa phản ánh lỗi mạng trước khi tới server hay crash trên thiết bị.
 - **Bằng chứng** · [Cấu hình kiểm tra tự động](.github/workflows/checks.yml) cần được đưa lên repository của nhóm cùng cả `src/`, `backend/` và [AI_ASSISTANCE.md](AI_ASSISTANCE.md). Bản clone này có đóng góp AI mức L3. Cần tự triển khai, kiểm chứng và ghi nhận đóng góp của thành viên theo đề. Không dùng dữ liệu thử làm bằng chứng người dùng thật.

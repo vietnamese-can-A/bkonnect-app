@@ -36,7 +36,7 @@ export function FoundPostCard({ post, onPress }: FoundPostCardProps) {
         </View>
 
         <Text numberOfLines={1} style={styles.location}>
-          ⌖ {post.building} · {post.specificLocation}
+          ⌖ {[post.building || post.campus, post.specificLocation].filter(Boolean).join(' · ') || 'Địa điểm được giữ kín'}
         </Text>
 
         <Text style={styles.category}>

@@ -14,7 +14,7 @@ function values(input, previous = {}) {
     if (key === 'possibleLocations') {
       requireThat(Array.isArray(value) && value.length <= 30, 400, 'Địa điểm phải là danh sách.');
       changes[key] = value.map(place => text(place, key));
-    } else if (['privateDescription', 'color', 'imageUri'].includes(key) && value === '') {
+    } else if (['privateDescription', 'color', 'imageUri', 'lostUntil'].includes(key) && value === '') {
       changes[key] = '';
     } else {
       changes[key] = text(value, key);
@@ -44,7 +44,7 @@ function values(input, previous = {}) {
     campus_code: campus?.code,
     building_name: post.building,
     lost_at: new Date(post.lostAt).toISOString(),
-    lost_until: post.lostUntil && new Date(post.lostUntil).toISOString(),
+    lost_until: post.lostUntil ? new Date(post.lostUntil).toISOString() : null,
     image_url: post.imageUri || null,
   };
 }
