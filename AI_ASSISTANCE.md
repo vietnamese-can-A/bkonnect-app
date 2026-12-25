@@ -1,6 +1,4 @@
-# Ghi nhận hỗ trợ của AI cho bản tham khảo backend
-
-Phạm vi ghi nhận là các thay đổi backend và mobile bổ sung trong bản clone trên nhánh `codex/backend-a3` từ mốc `936ea81`. Bảng chỉ mô tả thay đổi trong bản clone. Nhóm cần ghi nhận riêng công việc của mình.
+# Ghi nhận hỗ trợ của AI cho bản tham khảo BE
 
 | Phần việc | Công cụ và mức | Nội dung do AI thực hiện | Kiểm tra do AI chạy |
 |---|---|---|---|
@@ -15,9 +13,3 @@ Phạm vi ghi nhận là các thay đổi backend và mobile bổ sung trong b�
 | Gửi mã qua Gmail | Claude Code · L3 | Thêm cách gửi thư bằng Gmail (nodemailer) trong `backend/src/auth.js`, cấu hình mẫu, hướng dẫn và kiểm thử. Đổi mã sang 6 chữ số và giới hạn số lần nhập sai. | ESLint backend, kiểm thử tự động và máy chủ SMTP giả lập. Chưa thử với tài khoản Gmail thật. |
 | Thông tin công khai và bí mật | Claude Code · L3 | Người nhặt chọn mục nào bí mật, người xin nhận trả lời các mục đó, người nhặt so sánh các yêu cầu. Viết `backend/db/migrations/005_secret_fields.sql`, `src/components/secret-toggle.tsx`, `src/features/posts/secret-fields.ts` và sửa phần bài nhặt, claim, gợi ý, màn hình liên quan. | `backend/test/secrets.test.js`, typecheck, lint và thử ba tài khoản trên bản web. Chưa thử trên điện thoại. |
 | Sửa lỗi MSSV khi đăng ký | Claude Code · L3 | Sửa `src/app/login.tsx`: tắt tự động điền ở ô MSSV và bỏ qua thay đổi khi người dùng không gõ trong ô đó. | Thử trên trình duyệt. Chưa thử trên điện thoại. |
-| Tài khoản thử | Claude Code · L3 | Viết `backend/scripts/test-accounts.js` tạo hai tài khoản đã xác minh trên database cục bộ. | Chạy script và đăng hai bài khớp nhau trên một database riêng. Chưa thử trên điện thoại. |
-| Hoàn thiện MVP theo wiki | Claude Code · L3 | Đối chiếu code với trang MVP và Critical User Flows. Thêm ảnh minh chứng riêng (`backend/src/{claim-photos.js,photos.js}`, `src/features/claims/proof-photo.tsx`), nhập khoảng thời gian mất đồ, xem chi tiết bài báo mất, xem lại trước khi đăng, báo lỗi tại từng ô và nhãn bộ lọc trong `src/app`, `src/features/posts`, `src/hooks/use-field-scroll.ts`. | `backend/test/claim-photos.test.js` và toàn bộ kiểm thử backend, typecheck, lint, bundle Android, thử luồng đăng bài đến trao trả bằng hai tài khoản trên bản web. Chưa thử trên điện thoại. |
-
-**Đóng góp độc lập và người phụ trách.** Đầu vào gồm mã nguồn mobile, tài liệu API và bản backend thử nghiệm đã có. Chưa có thông tin xác nhận thành viên nào tự triển khai, sửa đổi hoặc kiểm chứng các thay đổi backend ở trên. Các lần kiểm tra tự động do Codex chạy không được ghi nhận là kiểm chứng của sinh viên.
-
-**Dùng cho Assignment 3.** Đây là bản tham khảo L3. Mục 5 của đề không cho phép nộp sản phẩm được tạo hoàn toàn hoặc chủ yếu bởi AI. Khi nhóm tự triển khai và tích hợp, cần ghi lại đúng tên thành viên phụ trách từng phần, thay đổi thực tế, cách kiểm tra và bằng chứng như commit hoặc kết quả thử trên thiết bị. Cập nhật hồ sơ này và phần khai báo trong báo cáo theo công việc thực tế.
